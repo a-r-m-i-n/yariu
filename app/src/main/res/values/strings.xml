@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Burble</string>
+    <string name="a11y_desc">Lets Burble show its bubble and type your dictated words into the text field you\'re in. It looks only at text fields, keeps nothing it reads, and sends Google only the app\'s name, with your audio.</string>
+    <string name="mic_channel">Dictation</string>
+    <string name="mic_listening">Listening</string>
+    <string name="mic_finishing">Transcribing…</string>
+    <string name="mic_stop">Stop</string>
+    <string name="mic_cancel">Cancel</string>
+    <string name="tile_label">Burble</string>
+    <string name="tile_needs_service">Set up in the app</string>
+    <string name="overlay_start">Start dictation</string>
+    <string name="overlay_stop">Stop</string>
+    <string name="overlay_retry">Retry</string>
+    <string name="overlay_close">Hide bubble</string>
+    <string name="overlay_inserted">Inserted</string>
+    <!-- An error's panel beside the bubble: what happened, then what to do. -->
+    <string name="overlay_panel_network">Can\'t connect. Tap to retry.</string>
+    <string name="overlay_panel_other">Couldn\'t finish. Tap to retry.</string>
+    <string name="overlay_panel_unsent">Dictation not sent. Tap to retry.</string>
+    <string name="overlay_panel_quota">Dictation limit reached. Try again later.</string>
+    <string name="overlay_panel_rejected">Dictation unavailable. Tap to check for updates.</string>
+    <string name="overlay_panel_no_mic">Burble can\'t use the microphone. Tap to allow it.</string>
+    <string name="overlay_panel_nothing_heard">Didn\'t hear anything</string>
+
+    <!-- Onboarding -->
+    <string name="onb_welcome_title">Dictate in any app</string>
+    <string name="onb_welcome_body">Tap the bubble, speak, tap again. Words appear in the text field.</string>
+    <string name="onb_unlock_why">Android restricts Accessibility for apps installed from a file.</string>
+    <string name="onb_unlock_1">Tap Burble, then Close</string>
+    <string name="onb_unlock_2">App info → ⋮ More options → Allow restricted settings</string>
+    <string name="onb_unlock_3">Return to Accessibility and turn on Burble</string>
+    <string name="onb_insert_title">Let Burble type for you</string>
+    <string name="onb_insert_why">Turn on Burble in Accessibility settings.</string>
+    <string name="onb_allow_mic">Allow microphone</string>
+    <string name="onb_continue">Continue</string>
+    <string name="onb_try_title">Try it</string>
+    <string name="onb_try_body">Tap the bubble, say something, tap again.</string>
+    <string name="onb_try_placeholder">Your words appear here</string>
+    <string name="onb_try_listening">Listening. Tap the bubble when you\'re done.</string>
+    <string name="onb_try_landed">That\'s it. It works the same in any app.</string>
+    <string name="onb_skip">Skip</string>
+    <string name="onb_done">Done</string>
+    <string name="open_settings">Open Accessibility settings</string>
+    <string name="open_app_info">Open app info</string>
+
+    <!-- Home -->
+    <string name="status_setup">Finish setup</string>
+    <string name="status_restricted">Installed from a file? Try once, then in app info open ⋮ More options and Allow restricted settings.</string>
+    <string name="shape_cookie">Cookie</string>
+    <string name="shape_sunny">Sun</string>
+    <string name="shape_clover">Clover</string>
+    <string name="shape_circle">Circle</string>
+    <string name="shape_oval">Oval</string>
+    <string name="shape_burst">Burst</string>
+    <string name="version">Version %1$s</string>
+
+    <!-- Onboarding, optional steps -->
+    <string name="status_battery">Keep Burble running</string>
+
+    <!-- Home and settings -->
+    <string name="status_stopped">Dictation stopped</string>
+    <string name="status_stopped_hint">In Accessibility settings, turn Burble off and on again.</string>
+    <string name="section_bubble">Bubble</string>
+    <string name="section_about">About</string>
+    <string name="bubble_when">Show bubble</string>
+    <string name="bubble_when_always">Always</string>
+    <string name="bubble_when_typing">With keyboard</string>
+    <string name="bubble_shape">Shape</string>
+    <string name="bubble_size">Size</string>
+    <string name="idle_opacity">Opacity when inactive</string>
+    <string name="when_idle">When inactive</string>
+    <string name="when_idle_full">Same size</string>
+    <string name="when_idle_shrink">Smaller</string>
+    <string name="when_idle_dot">Dot</string>
+    <string name="percent">%d %%</string>
+    <string name="hide_keyboard">Hide keyboard during dictation</string>
+    <string name="hide_keyboard_hint">The keyboard returns after your text is inserted</string>
+    <string name="languages">Languages</string>
+    <string name="languages_hint">Choose the languages you speak. Burble expects the primary one first.</string>
+    <string name="privacy">Privacy</string>
+    <string name="privacy_hint">Google receives your audio, languages, phone model and the app you dictate in</string>
+    <string name="licence">Licences</string>
+    <string name="source">Source code</string>
+    <string name="report_problem">Report a problem</string>
+    <string name="report_problem_hint">Review the details before reporting on GitHub</string>
+    <string name="report_intro">Review before posting publicly on GitHub. The log contains no dictated words.</string>
+    <string name="report_keep_apps">Include app names</string>
+    <string name="report_keep_apps_hint">The log names the app when text fell back to the clipboard</string>
+    <string name="report_copy">Copy</string>
+    <string name="report_open">Open GitHub issue</string>
+    <string name="updates_auto_hint">Checks GitHub once a day when you open Burble</string>
+    <string name="version_status">Version %1$s · %2$s</string>
+    <string name="updates_up_to_date">Up to date</string>
+    <string name="updates_new">Update available</string>
+    <string name="updates_updating">Updating</string>
+    <string name="updates_not_checked">Couldn\'t check</string>
+    <string name="updates_checking">Checking…</string>
+    <string name="updates_available">Burble %1$s is available</string>
+    <string name="updates_downloading">Downloading Burble %1$s…</string>
+    <string name="updates_installing">Installing Burble %1$s…</string>
+    <string name="updates_install">Download and install</string>
+    <string name="updates_retry">Try again</string>
+    <string name="updates_failed_network">Couldn\'t reach GitHub.</string>
+    <string name="updates_failed_apk">Invalid update file</string>
+    <string name="updates_failed_signature">Couldn\'t verify this update. It wasn\'t installed.</string>
+    <string name="updates_failed_older">This update isn\'t newer than your installed version.</string>
+    <string name="updates_failed_install">Android didn\'t install the update.</string>
+    <string name="use_burble">Use Burble</string>
+    <string name="languages_primary">Primary</string>
+    <string name="languages_make_primary">Make primary</string>
+    <string name="done">Done</string>
+    <string name="snooze_always">Drag the bubble to ✕ to hide it until you next unlock your phone.</string>
+    <string name="snooze_typing">Drag the bubble to ✕ to hide it until you tap a text field again.</string>
+    <string name="preview_active">In use</string>
+    <string name="preview_idle">After 2 seconds</string>
+    <string name="updates_auto">Check for updates automatically</string>
+    <string name="status_insert_hint">Turn on Burble in Accessibility settings</string>
+    <string name="advanced">Advanced</string>
+    <string name="back">Back</string>
+    <string name="languages_keyboard">Use keyboard languages</string>
+    <string name="languages_custom">Choose languages</string>
+    <string name="preview_active_description">The bubble in use</string>
+    <string name="preview_idle_description">The bubble after 2 seconds: %1$s, at %2$d %% opacity</string>
+    <string name="onb_disclosure">Not affiliated with Google. Audio goes to Google.</string>
+    <string name="report_test_sending">Asking Google…</string>
+    <string name="report_test_heard">Google answered: %1$s</string>
+    <string name="report_test_failed">Google didn\'t answer: %1$s</string>
+    <string name="bubble_look">Bubble look</string>
+    <string name="updates_install_short">Install</string>
+    <string name="about_disclaimer">Burble is not affiliated with Google. Your dictation audio goes to Google\'s servers, through a service Google has not opened to other apps, and it may stop working at any time.</string>
+    <string name="overlay_copied">Copied</string>
+</resources>
