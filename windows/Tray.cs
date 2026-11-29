@@ -35,7 +35,7 @@ internal sealed class Tray : ApplicationContext
         {
             forget.Enabled = pairing?.HasPhone == true;
             status.Text = pairing == null ? "Receiver unavailable"
-                : forget.Enabled ? "Paired · listening on local network" : "No phone paired";
+                : forget.Enabled ? "Phone paired" : "No phone paired";
         };
         icon = new NotifyIcon
         {

@@ -49,6 +49,7 @@ object Dictation {
     enum class ErrorKind {
         NO_MIC, NOTHING_HEARD, QUOTA, REJECTED, NETWORK, OTHER, UNSENT,
         WINDOWS_UNPAIRED, WINDOWS_OFFLINE, WINDOWS_NO_CONFIRMATION, WINDOWS_IDENTITY_CHANGED,
+        WINDOWS_BLUETOOTH_PERMISSION, WINDOWS_BLUETOOTH_OFF, WINDOWS_BLUETOOTH_OFFLINE,
         WINDOWS_NO_TARGET, WINDOWS_TOO_LONG, WINDOWS_UNSUPPORTED_TEXT, WINDOWS_INPUT_FAILED, WINDOWS_FAILED,
         WINDOWS_INVALID_QR, WINDOWS_UPDATE_REQUIRED, WINDOWS_CLIPBOARD_BUSY, WINDOWS_FOLLOWUP_ENTER_FAILED,
     }
@@ -586,6 +587,9 @@ internal fun Dictation.ErrorKind.message() = when (this) {
     Dictation.ErrorKind.UNSENT -> R.string.overlay_panel_unsent
     Dictation.ErrorKind.WINDOWS_UNPAIRED -> R.string.sync_unpaired
     Dictation.ErrorKind.WINDOWS_OFFLINE -> R.string.sync_offline
+    Dictation.ErrorKind.WINDOWS_BLUETOOTH_PERMISSION -> R.string.sync_bluetooth_permission
+    Dictation.ErrorKind.WINDOWS_BLUETOOTH_OFF -> R.string.sync_bluetooth_off
+    Dictation.ErrorKind.WINDOWS_BLUETOOTH_OFFLINE -> R.string.sync_bluetooth_offline
     Dictation.ErrorKind.WINDOWS_NO_CONFIRMATION -> R.string.sync_no_confirmation
     Dictation.ErrorKind.WINDOWS_IDENTITY_CHANGED -> R.string.sync_identity_changed
     Dictation.ErrorKind.WINDOWS_NO_TARGET -> R.string.sync_no_target

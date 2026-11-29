@@ -93,6 +93,7 @@ internal static class Program
             int preferredPort = File.Exists(portFile) && int.TryParse(File.ReadAllText(portFile), out int saved)
                 && saved is > 0 and <= 65535 ? saved : Receiver.DefaultPort;
             await using var server = await StartReceiverAsync(preferredPort);
+            Task bluetooth = Task.CompletedTask;
 
             try
             {
@@ -105,9 +106,14 @@ internal static class Program
                     startupDeadline.Stop();
                     tray.ReceiverReady(pairing, identity, port);
                 }, startup);
+                bluetooth = RunBluetoothAsync(window, port, stopping);
                 await Task.Delay(Timeout.Infinite, stopping);
             }
-            finally { await server.StopAsync(TimeSpan.FromSeconds(2)); }
+            finally
+            {
+                await bluetooth;
+                await server.StopAsync(TimeSpan.FromSeconds(2));
+            }
 
             async Task<WebApplication> StartReceiverAsync(int port)
             {
@@ -137,6 +143,7 @@ internal static class Program
                 }
             }
         }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
         catch (Exception error)
         {
             ReportStartupFailure(error);
@@ -155,6 +162,41 @@ internal static class Program
                     tray.StartupFailed(message);
                 });
             }
+            catch (InvalidOperationException) { /* The window was closed before the error could be shown. */ }
+        }
+    }
+
+    private static async Task RunBluetoothAsync(PairingDialog window, int port, CancellationToken stopping)
+    {
+        try
+        {
+            using var receiver = new BluetoothReceiver(port, stopping);
+            string address = await receiver.StartAsync();
+            await window.InvokeAsync(() => window.BluetoothReady(address), stopping);
+
+            // RFCOMM uses a separate channel so an open trackpad does not occupy the input channel.
+            try
+            {
+                using var trackpad = new BluetoothReceiver(port, stopping, trackpad: true);
+                await trackpad.StartAsync();
+                await Task.Delay(Timeout.Infinite, stopping);
+            }
+            catch (Exception error) when (!stopping.IsCancellationRequested)
+            {
+                string reason = error.GetBaseException().Message;
+                await window.InvokeAsync(() => window.BluetoothTrackpadUnavailable(reason), stopping);
+                await Task.Delay(Timeout.Infinite, stopping);
+            }
+        }
+        catch (Exception) when (stopping.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            try
+            {
+                string reason = error.GetBaseException().Message;
+                await window.InvokeAsync(() => window.BluetoothUnavailable(reason), stopping);
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
             catch (InvalidOperationException) { /* The window was closed before the error could be shown. */ }
         }
     }

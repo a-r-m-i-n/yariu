@@ -12,11 +12,13 @@ internal sealed class PairingDialog : Form
     private readonly PictureBox picture = new() { Width = QrSize, Height = QrSize, SizeMode = PictureBoxSizeMode.CenterImage };
     private readonly ComboBox addresses = new() { Width = 340, DropDownStyle = ComboBoxStyle.DropDownList, Enabled = false };
     private readonly Label status = new() { AutoSize = true, MaximumSize = new Size(340, 0), Text = "Starting Burble…" };
+    private readonly Label bluetoothStatus = new() { AutoSize = true, MaximumSize = new Size(340, 0), Visible = false };
     private readonly Button refresh = new() { AutoSize = true, Text = "New code", Enabled = false };
     private readonly Button hide = new() { AutoSize = true, Text = "Hide window", Enabled = false };
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 500 };
     private Pairing? pairing;
     private X509Certificate2? identity;
+    private string? bluetoothAddress;
     private int port;
     private bool loadingAddresses;
     private Pairing.OfferStatus shown;
@@ -45,14 +47,14 @@ internal sealed class PairingDialog : Form
         var instructions = new Label
         {
             AutoSize = true, MaximumSize = new Size(340, 0),
-            Text = "Connect both devices to the same network. In Burble on Android, open Sync transcript and scan this code.",
+            Text = "Choose the connection below. On Android, open Sync transcript and scan the code.",
         };
         var exit = new Button { AutoSize = true, Text = "Exit Burble" };
         exit.Click += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
         hide.Click += (_, _) => Hide();
         var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         buttons.Controls.AddRange([refresh, hide, exit]);
-        content.Controls.AddRange([instructions, addresses, picture, status, buttons]);
+        content.Controls.AddRange([instructions, addresses, bluetoothStatus, picture, status, buttons]);
         Controls.Add(content);
         CancelButton = hide;
 
@@ -81,14 +83,37 @@ internal sealed class PairingDialog : Form
         identity = certificate;
         this.port = port;
         hide.Enabled = true;
+        bluetoothStatus.Text = "Checking Bluetooth…";
+        bluetoothStatus.Visible = true;
         if (Visible) _ = RefreshAddressesAsync();
     }
+
+    public void BluetoothReady(string address)
+    {
+        bluetoothAddress = address;
+        bluetoothStatus.Text = "For Bluetooth, pair the phone and PC in system settings first.";
+        if (!Visible || loadingAddresses) return;
+        addresses.Items.Add(AddressChoice.Bluetooth);
+        if (addresses.SelectedIndex < 0)
+        {
+            addresses.Enabled = true;
+            addresses.SelectedIndex = 0;
+            ShowCode();
+        }
+    }
+
+    public void BluetoothUnavailable(string reason) =>
+        bluetoothStatus.Text = $"Bluetooth unavailable. Turn it on and restart Burble to try again.\n{reason}";
+
+    public void BluetoothTrackpadUnavailable(string reason) =>
+        bluetoothStatus.Text += $"\nBluetooth trackpad unavailable: {reason}";
 
     public void StartupFailed(string message)
     {
         pairing?.CancelOffer();
         pairing = null;
         identity = null;
+        bluetoothStatus.Visible = false;
         addresses.Enabled = refresh.Enabled = hide.Enabled = false;
         timer.Stop();
         SetImage(null);
@@ -113,14 +138,15 @@ internal sealed class PairingDialog : Form
         SetStatus("Checking for local network addresses…");
         try
         {
-            var choices = await Task.Run(LocalAddresses);
+            var local = await Task.Run(LocalAddresses);
             if (IsDisposed || Disposing || !Visible || pairing == null) return;
+            AddressChoice[] choices = bluetoothAddress == null ? local : [.. local, AddressChoice.Bluetooth];
             var previous = addresses.SelectedItem as AddressChoice;
             addresses.Items.Clear();
             addresses.Items.AddRange(choices);
             if (choices.Length == 0)
             {
-                SetStatus("No local IPv4 address. Connect this PC to the network and select New code.");
+                SetStatus("No local network address. Connect this PC to the network and select New code, or use Bluetooth if available.");
                 return;
             }
             addresses.SelectedIndex = Math.Max(0, Array.IndexOf(choices, previous));
@@ -144,14 +170,17 @@ internal sealed class PairingDialog : Form
         if (pairing == null || identity == null || addresses.SelectedItem is not AddressChoice choice) return;
         try
         {
-            string uri = pairing.CreateOffer(choice.Address, port, identity);
+            string uri = choice.Address is IPAddress address
+                ? pairing.CreateOffer(address, port, identity)
+                : pairing.CreateBluetoothOffer(bluetoothAddress!, identity);
             using QRCodeData data = QRCodeGenerator.GenerateQrCode(uri, QRCodeGenerator.ECCLevel.M);
             using var qr = new PngByteQRCode(data);
             using var stream = new MemoryStream(qr.GetGraphic(Math.Max(1, QrSize / data.ModuleMatrix.Count)));
             using var bitmap = new Bitmap(stream);
             SetImage(new Bitmap(bitmap));
             shown = Pairing.OfferStatus.Active;
-            SetStatus($"Listening on TCP port {port}. This code is valid for three minutes and can be used once.");
+            string connection = choice.Address == null ? "Listening over Bluetooth." : $"Listening on TCP port {port}.";
+            SetStatus($"{connection} This code is valid for three minutes and can be used once.");
             timer.Start();
         }
         catch (Exception error)
@@ -199,9 +228,11 @@ internal sealed class PairingDialog : Form
          orderby config.GatewayAddresses.Any(gateway => gateway.Address.AddressFamily == AddressFamily.InterNetwork) descending
          select new AddressChoice(address, adapter.Name)).ToArray();
 
-    private sealed record AddressChoice(IPAddress Address, string Adapter)
+    private sealed record AddressChoice(IPAddress? Address, string Adapter)
     {
-        public override string ToString() => $"{Adapter} ({Address})";
+        public static readonly AddressChoice Bluetooth = new(null, "Bluetooth");
+
+        public override string ToString() => Address == null ? Adapter : $"{Adapter} ({Address})";
     }
 
     protected override void Dispose(bool disposing)

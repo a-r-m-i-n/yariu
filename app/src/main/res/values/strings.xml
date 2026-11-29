@@ -101,7 +101,7 @@
     <string name="bubble_settings">Bubble settings</string>
     <string name="sync_transcript">Sync transcript</string>
     <string name="sync_settings">Transcript sync settings</string>
-    <string name="sync_pair_hint">Open Burble on Windows and choose Pair Android phone. Connect both devices to the same local network, then scan the QR code shown on the PC.</string>
+    <string name="sync_pair_hint">Open Pair Android phone in Burble on Windows. For local network, connect both devices to the same network. For Bluetooth, pair the devices in system settings first. Then scan the matching code on the PC.</string>
     <string name="sync_scan">Scan pairing QR code</string>
     <string name="sync_scanner_prompt">Scan the QR code displayed by Burble on Windows</string>
     <string name="sync_pairing">Connecting to the PC…</string>
@@ -109,6 +109,11 @@
     <string name="sync_forget">Forget this PC</string>
     <string name="sync_unpaired">Windows sync: pair your PC in sync settings.</string>
     <string name="sync_offline">Windows app unreachable. Check that Burble is running and both devices are on the same network.</string>
+    <string name="sync_transport_network">Local network</string>
+    <string name="sync_transport_bluetooth">Bluetooth</string>
+    <string name="sync_bluetooth_permission">Allow nearby devices for Burble to connect over Bluetooth.</string>
+    <string name="sync_bluetooth_off">Bluetooth is turned off or unavailable on this phone.</string>
+    <string name="sync_bluetooth_offline">Windows app unreachable over Bluetooth. Check that Burble is running and the devices are paired and nearby.</string>
     <string name="sync_no_confirmation">No confirmation from the Windows app. Check the PC before trying again.</string>
     <string name="sync_identity_changed">Couldn’t verify the Windows app. Open Burble on the PC and pair again.</string>
     <string name="sync_no_target">No Windows input target. Put the cursor in a field on the PC.</string>

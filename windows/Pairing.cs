@@ -41,7 +41,13 @@ internal sealed class Pairing
         }
     }
 
-    public string CreateOffer(IPAddress address, int port, X509Certificate2 identity)
+    public string CreateOffer(IPAddress address, int port, X509Certificate2 identity) =>
+        CreateOffer($"ip={address}&port={port}", identity);
+
+    public string CreateBluetoothOffer(string address, X509Certificate2 identity) =>
+        CreateOffer($"bt={Uri.EscapeDataString(address)}", identity);
+
+    private string CreateOffer(string endpoint, X509Certificate2 identity)
     {
         string code = NewSecret();
         lock (gate)
@@ -53,7 +59,7 @@ internal sealed class Pairing
 
         string name = Uri.EscapeDataString(Environment.MachineName);
         string pin = identity.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant();
-        return $"burble://pair/v1?ip={address}&port={port}&name={name}&pin={pin}&code={code}";
+        return $"burble://pair/v1?{endpoint}&name={name}&pin={pin}&code={code}";
     }
 
     public string? RedeemOffer(string code)
