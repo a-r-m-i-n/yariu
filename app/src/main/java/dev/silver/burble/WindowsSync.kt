@@ -40,13 +40,14 @@ object WindowsSync {
     internal enum class TrackpadEvent(val code: Int) {
         HEARTBEAT(0), MOVE(1), WHEEL(2), LEFT_DOWN(3), LEFT_UP(4), RIGHT_DOWN(5), RIGHT_UP(6),
         LEFT_CLICK(7), RIGHT_CLICK(8), SWIPE_UP(9), SWIPE_DOWN(10), SWIPE_LEFT(11), SWIPE_RIGHT(12),
+        PINCH_START(14), PINCH_UPDATE(15), PINCH_END(16),
     }
 
     internal sealed interface TrackpadState {
         data object Connecting : TrackpadState
         data class Failed(val message: Int) : TrackpadState
 
-        class Connected(private val socket: WebSocket) : TrackpadState {
+        class Connected(private val socket: WebSocket, val pinchError: Int? = null) : TrackpadState {
             fun send(event: TrackpadEvent, x: Int = 0, y: Int = 0) {
                 // Don't replay a backlog of pointer input over a stalled connection.
                 if (socket.queueSize() > 512) {
@@ -164,12 +165,18 @@ object WindowsSync {
             .build()
         val socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                trySend(TrackpadState.Connected(webSocket))
+                val pinchError = when (response.header("Burble-Native-Pinch")) {
+                    "supported" -> null
+                    "unavailable" -> R.string.trackpad_pinch_unavailable
+                    else -> R.string.sync_update_required
+                }
+                trySend(TrackpadState.Connected(webSocket, pinchError))
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(1000, null)
                 fail(when (code) {
+                    1007 -> R.string.sync_update_required
                     1008 -> R.string.sync_unpaired
                     1011 -> R.string.trackpad_input_failed
                     else -> R.string.sync_offline

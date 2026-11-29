@@ -142,6 +142,7 @@
     <string name="trackpad_connecting">Connecting to Windows…</string>
     <string name="trackpad_in_use">A trackpad is already connected. Try again in a moment.</string>
     <string name="trackpad_input_failed">Windows couldn’t send the trackpad input.</string>
+    <string name="trackpad_pinch_unavailable">This Windows installation doesn’t support native touchpad zoom.</string>
     <string name="trackpad_left_button">Click - Left</string>
     <string name="trackpad_right_button">Click - Right</string>
     <string name="trackpad_retry">Reconnect</string>

@@ -51,17 +51,28 @@ internal static class TextInput
         RightDown = 0x0008, RightUp = 0x0010, Wheel = 0x0800,
     }
 
-    internal static bool SendMouse(MouseAction action, int x = 0, int y = 0, int wheel = 0)
+    internal static bool SendMouse(MouseAction action, int x = 0, int y = 0, int wheel = 0) =>
+        SendInput(1, [MouseEvent(action, x, y, wheel)], Marshal.SizeOf<Input>()) == 1;
+
+    internal static bool SendZoom(int wheel)
     {
-        var input = new Input
+        if ((GetAsyncKeyState(ControlKey) & 0x8000) != 0) return SendMouse(MouseAction.Wheel, wheel: wheel);
+
+        Input release = VirtualKey(ControlKey, KeyUp);
+        int size = Marshal.SizeOf<Input>();
+        uint sent = SendInput(3, [VirtualKey(ControlKey), MouseEvent(MouseAction.Wheel, 0, 0, wheel), release], size);
+        if (sent is 1 or 2) SendInput(1, [release], size);
+        return sent == 3;
+    }
+
+    private static Input MouseEvent(MouseAction action, int x, int y, int wheel) =>
+        new()
         {
             Data = new InputData
             {
                 Mouse = new MouseInput { X = x, Y = y, Data = unchecked((uint)wheel), Flags = (uint)action },
             },
         };
-        return SendInput(1, [input], Marshal.SizeOf<Input>()) == 1;
-    }
 
     public static int Insert(InputMode mode, string value)
     {
