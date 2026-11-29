@@ -89,7 +89,8 @@
     <string name="report_keep_apps_hint">The log names the app when text fell back to the clipboard</string>
     <string name="report_copy">Copy</string>
     <string name="report_open">Open GitHub issue</string>
-    <string name="use_burble">Use Burble</string>
+    <string name="use_burble">Use Burble Bubble</string>
+    <string name="bubble_settings">Bubble settings</string>
     <string name="languages_primary">Primary</string>
     <string name="languages_make_primary">Make primary</string>
     <string name="done">Done</string>

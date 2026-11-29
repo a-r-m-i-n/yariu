@@ -7,7 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.AnimatedContent
 import dev.silver.burble.ui.theme.Motion
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,11 +18,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Gavel
@@ -36,6 +35,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -58,6 +58,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.silver.burble.BubbleShow
 import dev.silver.burble.R
@@ -80,15 +82,25 @@ class HomeActions(
 internal const val SOURCE = "https://github.com/T0mSIlver/burble"
 
 /** Home and the pages under it, each opened from the one before it in the stack. */
-enum class Page { HOME, ADVANCED, LANGUAGES, LOOK, ABOUT, LICENCES, LICENCE, REPORT }
+enum class Page { HOME, BUBBLE_SETTINGS, ADVANCED, LANGUAGES, LOOK, ABOUT, LICENCES, LICENCE, REPORT }
 
-private val PagesSaver = listSaver<List<Page>, String>({ it.map(Page::name) }, { it.map(Page::valueOf) })
+private val PagesSaver = listSaver<List<Page>, String>(
+    save = { it.map(Page::name) },
+    restore = { names ->
+        val pages = names.map(Page::valueOf)
+        // Older builds opened the settings pages directly from Home.
+        if (pages.size > 1 && pages[1] != Page.BUBBLE_SETTINGS) {
+            listOf(Page.HOME, Page.BUBBLE_SETTINGS) + pages.drop(1)
+        } else {
+            pages
+        }
+    },
+)
 
 /**
- * One screen, laid out as Android's own settings: what's missing first, then the main switch,
- * when the bubble shows, a row to its look, a row to [Advanced], and About. [keyboard] is the
- * keyboard's languages, which dictation follows by default. A [report] opens over About until
- * [HomeActions.closeReport]. [pages] opens pages over home, for screenshots.
+ * Home shows the bubble switch and opens the settings below it. [keyboard] is the keyboard's
+ * languages, which dictation follows by default. A [report] opens over About until
+ * [HomeActions.closeReport]. [pages] opens pages over Home for screenshots.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -111,7 +123,7 @@ fun Home(
         draft = report
         if (Page.REPORT !in stack) stack = stack + Page.REPORT
     }
-    val open = { p: Page -> stack = stack + p }
+    val open = { p: Page -> if (p !in stack) stack = stack + p }
     val back = {
         val closed = stack.last()
         stack = stack.dropLast(1)
@@ -135,42 +147,13 @@ fun Home(
             LazyColumn(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp),
             ) {
-                // Until setup is done the switch would switch nothing.
-                if (!access.ready) item("setup") { Box(listItemMotion()) { Setup(access, actions.access) } }
-                else item("switch") { Box(listItemMotion()) { MainSwitch(settings.bubbleOn) { on -> set { it.copy(bubbleOn = on) } } } }
-
-                item("bubble header") { SectionHeader(stringResource(R.string.section_bubble), listItemMotion()) }
-                item("bubble") {
-                    Box(listItemMotion()) { Group(listOf(
-                        contentRow(null, stringResource(R.string.bubble_when)) {
-                            Choices(listOf(BubbleShow.ALWAYS to R.string.bubble_when_always, BubbleShow.TYPING to R.string.bubble_when_typing),
-                                settings.bubbleShow) { w -> set { it.copy(bubbleShow = w) } }
-                            AnimatedContent(
-                                settings.bubbleShow,
-                                transitionSpec = {
-                                    fadeIn(Motion.effects()) togetherWith fadeOut(Motion.fastEffects()) using
-                                        SizeTransform(clip = false) { _, _ -> Motion.spatial() }
-                                },
-                                label = "snooze",
-                            ) { show ->
-                                Text(
-                                    stringResource(if (show == BubbleShow.ALWAYS) R.string.snooze_always else R.string.snooze_typing),
-                                    Modifier.padding(top = 12.dp),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        },
-                        lookRow(settings) { open(Page.LOOK) },
-                    )) }
-                }
-
-                item("gap") { Spacer(listItemMotion().size(24.dp)) }
-                item("pages") {
-                    Box(listItemMotion()) { Group(listOf(
-                        linkRow(Icons.Outlined.Tune, stringResource(R.string.advanced), null) { open(Page.ADVANCED) },
-                        linkRow(Icons.Outlined.Info, stringResource(R.string.section_about), stringResource(R.string.version, version)) { open(Page.ABOUT) },
-                    )) }
+                item {
+                    MainSwitch(
+                        on = settings.bubbleOn,
+                        enabled = access.ready,
+                        onOpenSettings = { open(Page.BUBBLE_SETTINGS) },
+                        onChange = { on -> set { it.copy(bubbleOn = on) } },
+                    )
                 }
             }
         }
@@ -178,6 +161,7 @@ fun Home(
     PageStack(stack, onBack = back, Modifier.fillMaxSize()) { p ->
         when (p) {
             Page.HOME -> HomeMain()
+            Page.BUBBLE_SETTINGS -> BubbleSettings(settings, access, actions, version, open, onBack = close(p))
             Page.ADVANCED -> Advanced(settings, keyboard, actions, onLanguages = { open(Page.LANGUAGES) }, onBack = close(p))
             Page.LANGUAGES -> LanguagesScreen(
                 current = settings.languages,
@@ -196,28 +180,89 @@ fun Home(
 }
 
 /**
- * Android 16's main switch: a large card in the primary container while on. Off, the bubble is
- * gone until it is turned back on, here or from the Quick Settings tile.
+ * The label opens the settings independently of the switch. Setup is reachable even when the
+ * switch is disabled because the app lacks access.
  */
 @Composable
-private fun MainSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
+private fun MainSwitch(on: Boolean, enabled: Boolean, onOpenSettings: () -> Unit, onChange: (Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val title = stringResource(R.string.use_burble)
+    val settingsTitle = stringResource(R.string.bubble_settings)
+    val active = enabled && on
     Surface(
-        color = if (on) colors.primaryContainer else colors.surfaceContainerHighest,
-        contentColor = if (on) colors.onPrimaryContainer else colors.onSurface,
+        color = if (active) colors.primaryContainer else colors.surfaceContainerHighest,
+        contentColor = if (active) colors.onPrimaryContainer else colors.onSurface,
         shape = RoundedCornerShape(28.dp),
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
     ) {
         Row(
-            Modifier
-                .toggleable(on, role = Role.Switch, onValueChange = onChange)
-                .heightIn(min = 80.dp)
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+            Modifier.padding(end = 24.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(stringResource(R.string.use_burble), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.width(16.dp))
-            Switch(checked = on, onCheckedChange = null)
+            Row(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 80.dp)
+                    .clickable(role = Role.Button, onClickLabel = settingsTitle, onClick = onOpenSettings)
+                    .padding(start = 24.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
+            }
+            Switch(
+                checked = on,
+                onCheckedChange = onChange,
+                enabled = enabled,
+                modifier = Modifier.semantics { contentDescription = title },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BubbleSettings(
+    settings: Settings,
+    access: Access,
+    actions: HomeActions,
+    version: String,
+    open: (Page) -> Unit,
+    onBack: () -> Unit,
+) {
+    SubScreen(stringResource(R.string.bubble_settings), onBack) {
+        if (!access.ready) item("setup") { Box(listItemMotion()) { Setup(access, actions.access) } }
+        item("bubble header") { SectionHeader(stringResource(R.string.section_bubble), listItemMotion()) }
+        item("bubble") {
+            Group(listOf(
+                contentRow(null, stringResource(R.string.bubble_when)) {
+                    Choices(listOf(BubbleShow.ALWAYS to R.string.bubble_when_always, BubbleShow.TYPING to R.string.bubble_when_typing),
+                        settings.bubbleShow) { show -> actions.update { it.copy(bubbleShow = show) } }
+                    AnimatedContent(
+                        settings.bubbleShow,
+                        transitionSpec = {
+                            fadeIn(Motion.effects()) togetherWith fadeOut(Motion.fastEffects()) using
+                                SizeTransform(clip = false) { _, _ -> Motion.spatial() }
+                        },
+                        label = "snooze",
+                    ) { show ->
+                        Text(
+                            stringResource(if (show == BubbleShow.ALWAYS) R.string.snooze_always else R.string.snooze_typing),
+                            Modifier.padding(top = 12.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                lookRow(settings) { open(Page.LOOK) },
+            ))
+        }
+        item("gap") { Spacer(Modifier.size(24.dp)) }
+        item("pages") {
+            Group(listOf(
+                linkRow(Icons.Outlined.Tune, stringResource(R.string.advanced), null) { open(Page.ADVANCED) },
+                linkRow(Icons.Outlined.Info, stringResource(R.string.section_about), stringResource(R.string.version, version)) { open(Page.ABOUT) },
+            ))
         }
     }
 }
