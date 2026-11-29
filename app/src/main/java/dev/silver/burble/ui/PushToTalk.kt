@@ -9,18 +9,26 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,7 +36,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -39,6 +51,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -52,27 +66,41 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.silver.burble.Dictation
+import dev.silver.burble.Dictation.ReleaseAction
 import dev.silver.burble.R
+import dev.silver.burble.WindowsSync.KeyStroke
 import dev.silver.burble.message
 
 @Composable
 internal fun Transcript(
     transcript: String?,
     onCopy: (String) -> Unit,
+    onResend: (String) -> Unit,
+    resendEnabled: Boolean,
     modifier: Modifier = Modifier,
+    syncError: Dictation.ErrorKind? = null,
 ) {
+    var confirmResend by remember(transcript, resendEnabled) { mutableStateOf(false) }
     Card(modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(stringResource(R.string.transcript_title), style = MaterialTheme.typography.titleMedium)
             key(transcript) {
-                Box(
+                Column(
                     Modifier
                         .fillMaxWidth()
-                            .weight(1f, fill = false)
+                        .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
                         .semantics { liveRegion = LiveRegionMode.Polite }
                         .padding(top = 8.dp),
                 ) {
+                    if (syncError != null) {
+                        Text(
+                            stringResource(syncError.message()),
+                            Modifier.padding(bottom = 8.dp),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                     Text(
                         transcript ?: stringResource(R.string.transcript_empty),
                         style = MaterialTheme.typography.bodyLarge,
@@ -80,11 +108,36 @@ internal fun Transcript(
                 }
             }
             if (transcript != null) {
-                TextButton(onClick = { onCopy(transcript) }, modifier = Modifier.align(Alignment.End)) {
-                    Text(stringResource(R.string.transcript_copy))
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { onCopy(transcript) }) {
+                        Text(stringResource(R.string.transcript_copy))
+                    }
+                    TextButton(onClick = { confirmResend = true }, enabled = resendEnabled) {
+                        Text(stringResource(R.string.transcript_resend))
+                    }
                 }
             }
         }
+    }
+    if (confirmResend && transcript != null) {
+        AlertDialog(
+            onDismissRequest = { confirmResend = false },
+            title = { Text(stringResource(R.string.transcript_resend_title)) },
+            text = { Text(stringResource(R.string.transcript_resend_confirm)) },
+            dismissButton = {
+                TextButton(onClick = { confirmResend = false }) {
+                    Text(stringResource(R.string.mic_cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmResend = false
+                    onResend(transcript)
+                }) {
+                    Text(stringResource(R.string.transcript_resend))
+                }
+            },
+        )
     }
 }
 
@@ -92,8 +145,14 @@ internal fun Transcript(
 internal fun PushToTalk(
     dictation: Dictation.State,
     onToggle: () -> Unit,
-    onHold: () -> (() -> Unit)?,
+    onHold: () -> ((ReleaseAction) -> Unit)?,
+    onDiscard: () -> Unit,
+    onFinishWithEnter: () -> Unit,
     modifier: Modifier = Modifier,
+    syncError: Dictation.ErrorKind? = null,
+    syncEnabled: Boolean = false,
+    manualWindowsInputSending: Boolean = false,
+    onWindowsKey: (KeyStroke) -> Unit = {},
 ) {
     val listening = dictation == Dictation.State.Listening
     val finishing = dictation == Dictation.State.Finishing
@@ -105,12 +164,17 @@ internal fun PushToTalk(
     val status = when (dictation) {
         Dictation.State.Listening -> R.string.mic_listening
         Dictation.State.Finishing -> R.string.mic_finishing
-        is Dictation.State.Error -> dictation.kind.message()
+        is Dictation.State.Error -> if (dictation.kind == syncError) null else dictation.kind.message()
         else -> null
     }
     val actionText = stringResource(action)
     val toggle by rememberUpdatedState(onToggle)
     val hold by rememberUpdatedState(onHold)
+    val enterAvailable by rememberUpdatedState(syncEnabled)
+    var micLeft by remember { mutableFloatStateOf(0f) }
+    var discardBoundary by remember { mutableFloatStateOf(Float.NEGATIVE_INFINITY) }
+    var enterBoundary by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
+    var releaseAction by remember { mutableStateOf(ReleaseAction.FINISH) }
     val level by Dictation.level.collectAsStateWithLifecycle()
     val ringLevel by animateFloatAsState(
         targetValue = if (listening) ((level - 0.5f) * 2f).coerceIn(0f, 1f) else 0f,
@@ -118,6 +182,8 @@ internal fun PushToTalk(
         label = "microphone level",
     )
     val colors = MaterialTheme.colorScheme
+    val micSize = 132.dp
+    val sideButtonSize = Modifier.widthIn(max = 96.dp).aspectRatio(1f)
 
     Column(
         modifier.fillMaxWidth(),
@@ -132,78 +198,130 @@ internal fun PushToTalk(
                 textAlign = TextAlign.Center,
             )
         }
-        Box(
-            Modifier.size(148.dp).drawBehind {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 if (listening) {
-                    drawCircle(
-                        color = colors.error.copy(alpha = 0.45f + 0.55f * ringLevel),
-                        radius = (63f + 5f * ringLevel).dp.toPx(),
-                        style = Stroke((2f + 8f * ringLevel).dp.toPx()),
-                    )
-                }
-            },
-            contentAlignment = Alignment.Center,
-        ) {
-            Surface(
-                modifier = Modifier
-                    .size(120.dp)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = actionText
-                        if (finishing) disabled() else onClick { toggle(); true }
-                    }
-                    .onKeyEvent {
-                        val activate = it.key == Key.Enter || it.key == Key.Spacebar || it.key == Key.DirectionCenter
-                        if (activate && it.type == KeyEventType.KeyUp) toggle()
-                        activate
-                    }
-                    .focusable(enabled = !finishing)
-                    .pointerInput(finishing) {
-                        if (finishing) return@pointerInput
-                        awaitEachGesture {
-                            val press = awaitFirstDown()
-                            press.consume()
-                            val handled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                                waitForUpOrCancellation()?.let {
-                                    it.consume()
-                                    toggle()
-                                }
-                                true
-                            }
-                            if (handled == null) {
-                                val stop = hold()
-                                try {
-                                    while (currentEvent.changes.any { it.id == press.id && it.pressed }) {
-                                        awaitPointerEvent().changes.forEach { it.consume() }
-                                    }
-                                } finally {
-                                    stop?.invoke()
-                                }
-                            }
-                        }
-                    },
-                shape = CircleShape,
-                color = when {
-                    listening -> colors.error
-                    finishing -> colors.surfaceContainerHighest
-                    else -> colors.primary
-                },
-                contentColor = when {
-                    listening -> colors.onError
-                    finishing -> colors.primary
-                    else -> colors.onPrimary
-                },
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (finishing) {
-                        CircularProgressIndicator(Modifier.size(36.dp))
-                    } else {
+                    FilledTonalIconButton(
+                        onClick = onDiscard,
+                        modifier = sideButtonSize,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = if (releaseAction == ReleaseAction.DISCARD) colors.error else colors.errorContainer,
+                            contentColor = if (releaseAction == ReleaseAction.DISCARD) colors.onError else colors.onErrorContainer,
+                        ),
+                    ) {
                         Icon(
-                            if (listening) Icons.Filled.Stop else Icons.Filled.Mic,
-                            contentDescription = null,
-                            modifier = Modifier.size(48.dp),
+                            Icons.Filled.Delete,
+                            contentDescription = stringResource(R.string.mic_cancel),
+                            modifier = Modifier.size(32.dp),
                         )
                     }
+                } else if (syncEnabled) {
+                    WindowsKeyboardButton(
+                        !finishing, manualWindowsInputSending, syncError, onWindowsKey,
+                        modifier = sideButtonSize,
+                    )
+                }
+            }
+            Box(
+                Modifier.size(micSize + 28.dp).onGloballyPositioned {
+                    discardBoundary = it.positionInRoot().x
+                    enterBoundary = discardBoundary + it.size.width
+                }.drawBehind {
+                    if (listening) {
+                        drawCircle(
+                            color = colors.error.copy(alpha = 0.45f + 0.55f * ringLevel),
+                            radius = (micSize / 2 + (3f + 5f * ringLevel).dp).toPx(),
+                            style = Stroke((2f + 8f * ringLevel).dp.toPx()),
+                        )
+                    }
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                val micEnabled = !finishing && !manualWindowsInputSending
+                Surface(
+                    modifier = Modifier
+                        .size(micSize)
+                        .onGloballyPositioned { micLeft = it.positionInRoot().x }
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = actionText
+                            if (micEnabled) onClick { toggle(); true } else disabled()
+                        }
+                        .onKeyEvent {
+                            val activate = it.key == Key.Enter || it.key == Key.Spacebar || it.key == Key.DirectionCenter
+                            if (activate && micEnabled && it.type == KeyEventType.KeyUp) toggle()
+                            activate
+                        }
+                        .focusable(enabled = micEnabled)
+                        .pointerInput(micEnabled) {
+                            if (!micEnabled) return@pointerInput
+                            awaitEachGesture {
+                                val press = awaitFirstDown()
+                                press.consume()
+                                val handled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                    waitForUpOrCancellation()?.let {
+                                        it.consume()
+                                        toggle()
+                                    }
+                                    true
+                                }
+                                if (handled == null) {
+                                    val finish = hold() ?: return@awaitEachGesture
+                                    var released = false
+                                    try {
+                                        while (!released) {
+                                            val change = awaitPointerEvent().changes
+                                                .firstOrNull { it.id == press.id } ?: break
+                                            if (change.isConsumed) break
+                                            val x = micLeft + change.position.x
+                                            releaseAction = when {
+                                                x <= discardBoundary -> ReleaseAction.DISCARD
+                                                enterAvailable && x >= enterBoundary -> ReleaseAction.FINISH_WITH_ENTER
+                                                else -> ReleaseAction.FINISH
+                                            }
+                                            released = !change.pressed
+                                            change.consume()
+                                        }
+                                    } finally {
+                                        val actionOnRelease = if (released) releaseAction else ReleaseAction.DISCARD
+                                        releaseAction = ReleaseAction.FINISH
+                                        finish(actionOnRelease)
+                                    }
+                                }
+                            }
+                        },
+                    shape = CircleShape,
+                    color = when {
+                        listening -> colors.error
+                        finishing -> colors.surfaceContainerHighest
+                        else -> colors.primary
+                    },
+                    contentColor = when {
+                        listening -> colors.onError
+                        finishing -> colors.primary
+                        else -> colors.onPrimary
+                    },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (finishing) {
+                            CircularProgressIndicator(Modifier.size(36.dp))
+                        } else {
+                            Icon(
+                                if (listening) Icons.Filled.Stop else Icons.Filled.Mic,
+                                contentDescription = null,
+                                modifier = Modifier.size(48.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                if (syncEnabled) {
+                    WindowsEnterButton(
+                        !finishing && !manualWindowsInputSending, onWindowsKey,
+                        modifier = sideButtonSize,
+                        onFinishRecording = onFinishWithEnter.takeIf { listening },
+                    )
                 }
             }
         }

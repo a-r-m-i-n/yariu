@@ -16,6 +16,8 @@ enum class Output {
     CLIPBOARD,
     /** Shown on Burble's home screen, without copying automatically. */
     IN_APP,
+    /** Sent to the paired Windows app. */
+    WINDOWS,
 }
 
 /** Ways to start and stop dictation. Any combination can be on. */
@@ -54,6 +56,7 @@ data class Settings(
     /** The bubble's opacity in Idle, 20 to 100 %; every other state is opaque. */
     val idleOpacity: Int = 100,
     val whenIdle: WhenIdle = WhenIdle.SHRINK,
+    val syncTranscript: Boolean = false,
 )
 
 /** App settings in SharedPreferences, mirrored in a StateFlow every screen and service reads. */
@@ -87,8 +90,15 @@ object Prefs {
             .putString("bubbleShow", next.bubbleShow.name)
             .putInt("idleOpacity", next.idleOpacity)
             .putString("whenIdle", next.whenIdle.name)
+            .putBoolean("syncTranscript", next.syncTranscript)
             .apply()
         _settings.value = next
+    }
+
+    fun latestTranscript(): String? = sp.getString("latestTranscript", null)
+
+    fun saveTranscript(text: String) {
+        sp.edit().putString("latestTranscript", text).apply()
     }
 
     private fun read(): Settings {
@@ -117,6 +127,7 @@ object Prefs {
             bubbleShow = enumOr(sp.getString("bubbleShow", null), d.bubbleShow),
             idleOpacity = sp.getInt("idleOpacity", d.idleOpacity),
             whenIdle = enumOr(sp.getString("whenIdle", null), d.whenIdle),
+            syncTranscript = sp.getBoolean("syncTranscript", d.syncTranscript),
         )
     }
 

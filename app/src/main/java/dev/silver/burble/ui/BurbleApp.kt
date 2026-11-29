@@ -29,6 +29,7 @@ import dev.silver.burble.InsertionService
 import dev.silver.burble.KeyboardLanguages
 import dev.silver.burble.Prefs
 import dev.silver.burble.Report
+import dev.silver.burble.WindowsSync
 
 /** Onboarding until the user finishes it, then home. */
 @Composable
@@ -39,6 +40,9 @@ fun BurbleApp() {
     val connected by InsertionService.connected.collectAsStateWithLifecycle()
     val dictation by Dictation.state.collectAsStateWithLifecycle()
     val transcript by Dictation.transcript.collectAsStateWithLifecycle()
+    val pairedPc by WindowsSync.pairedPc.collectAsStateWithLifecycle()
+    val syncError by Dictation.syncError.collectAsStateWithLifecycle()
+    val manualWindowsInputSending by Dictation.manualWindowsInputSending.collectAsStateWithLifecycle()
     var access by remember { mutableStateOf(Permissions.read(context)) }
     // The keyboard's languages may have changed while the app was away.
     var keyboard by remember { mutableStateOf(KeyboardLanguages.read(context)) }
@@ -118,7 +122,17 @@ fun BurbleApp() {
                 closeReport = { report = null },
                 toggleDictation = { if (canUseDictation()) Dictation.toggle(context, inApp = true) },
                 holdDictation = { if (canUseDictation()) Dictation.holdInApp(context) else null },
+                discardDictation = {
+                    if (Dictation.state.value == Dictation.State.Listening) Dictation.cancel()
+                },
                 copyTranscript = { Dictation.copy(context, it) },
+                toggleSync = { on ->
+                    Prefs.update { it.copy(syncTranscript = on) }
+                    if (!on) Dictation.stopWindowsDelivery()
+                },
+                pressWindowsKey = Dictation::pressWindowsKey,
+                resendTranscript = { Dictation.resendTranscript(context, it) },
+                finishDictationWithEnter = { Dictation.stop(sendEnter = true) },
             ),
             version = BuildConfig.VERSION_NAME,
             keyboard = keyboard,
@@ -126,6 +140,9 @@ fun BurbleApp() {
             test = test,
             dictation = dictation,
             transcript = transcript,
+            pairedPc = pairedPc,
+            syncError = syncError,
+            manualWindowsInputSending = manualWindowsInputSending,
         )
     }
 }

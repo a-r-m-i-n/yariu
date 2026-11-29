@@ -1,0 +1,161 @@
+using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections;
+using Microsoft.Extensions.Hosting;
+
+namespace Burble.Windows;
+
+internal static class Program
+{
+    private const string OpenPairingEvent = @"Local\Burble.OpenPairing";
+
+    [STAThread]
+    private static void Main()
+    {
+        ApplicationConfiguration.Initialize();
+        using var instance = new Mutex(false, @"Local\Burble.TranscriptReceiver", out bool firstInstance);
+        if (!firstInstance)
+        {
+            if (EventWaitHandle.TryOpenExisting(OpenPairingEvent, out var openPairing))
+            {
+                using (openPairing) openPairing.Set();
+            }
+            else
+            {
+                MessageBox.Show(
+                    "Burble is already running, but its window couldn't be opened. If you just updated Burble, "
+                    + "end the older Burble.exe in Task Manager and start the new version again.",
+                    "Burble");
+            }
+            return;
+        }
+
+        try
+        {
+            using var openPairing = new EventWaitHandle(false, EventResetMode.AutoReset, OpenPairingEvent);
+            using var stopping = new CancellationTokenSource();
+            using var startup = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+            using var startupDeadline = new System.Windows.Forms.Timer { Interval = 15_000 };
+            using var window = new PairingDialog();
+            using var tray = new Tray(window);
+            _ = window.Handle;
+            startupDeadline.Tick += (_, _) =>
+            {
+                startupDeadline.Stop();
+                string lastStep = window.StartupStatus;
+                startup.Cancel();
+                tray.StartupFailed($"Burble timed out during startup.\n\nLast step: {lastStep}\n\n"
+                    + "Check for a Windows Firewall prompt, then exit Burble and try again.");
+            };
+            var activation = ThreadPool.RegisterWaitForSingleObject(openPairing, (_, _) =>
+            {
+                try { window.BeginInvoke(tray.ShowPairing); }
+                catch (InvalidOperationException) { /* The UI has already shut down. */ }
+            }, null, Timeout.Infinite, executeOnlyOnce: false);
+            Task receiver = Task.CompletedTask;
+            try
+            {
+                tray.ShowIcon();
+                startupDeadline.Start();
+                receiver = Task.Run(() => RunReceiverAsync(tray, window, startupDeadline, startup.Token, stopping.Token));
+                Application.Run(tray);
+            }
+            finally
+            {
+                activation.Unregister(null);
+                stopping.Cancel();
+                receiver.Wait(TimeSpan.FromSeconds(3));
+            }
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(
+                $"Burble could not open its Windows application.\n\n{error.Message}",
+                "Burble", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private static async Task RunReceiverAsync(Tray tray, PairingDialog window,
+        System.Windows.Forms.Timer startupDeadline, CancellationToken startup, CancellationToken stopping)
+    {
+        string stage = "load the saved pairing and TLS certificate";
+        try
+        {
+            await window.InvokeAsync(() => window.SetStatus("Loading the saved pairing and TLS certificate…"), startup);
+            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Burble");
+            Directory.CreateDirectory(directory);
+            var pairing = new Pairing(directory);
+            using X509Certificate2 identity = Pairing.LoadIdentity(directory);
+
+            stage = "start the local HTTPS receiver";
+            string portFile = Path.Combine(directory, "receiver-port.txt");
+            int preferredPort = File.Exists(portFile) && int.TryParse(File.ReadAllText(portFile), out int saved)
+                && saved is > 0 and <= 65535 ? saved : Receiver.DefaultPort;
+            await using var server = await StartReceiverAsync(preferredPort);
+
+            try
+            {
+                int port = new Uri(server.Urls.Single()).Port;
+                if (port != preferredPort) File.WriteAllText(portFile, port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                stage = "show the pairing controls";
+                await window.InvokeAsync(() =>
+                {
+                    startup.ThrowIfCancellationRequested();
+                    startupDeadline.Stop();
+                    tray.ReceiverReady(pairing, identity, port);
+                }, startup);
+                await Task.Delay(Timeout.Infinite, stopping);
+            }
+            finally { await server.StopAsync(TimeSpan.FromSeconds(2)); }
+
+            async Task<WebApplication> StartReceiverAsync(int port)
+            {
+                string status = port == 0 ? "Asking Windows for a free TCP port…" : $"Opening TCP port {port}…";
+                await window.InvokeAsync(() => window.SetStatus(status), startup);
+                var candidate = Receiver.Create(pairing, identity, port, (mode, text, stillPaired, canceled) => window.InvokeAsync(() =>
+                {
+                    canceled.ThrowIfCancellationRequested();
+                    return stillPaired() ? TextInput.Insert(mode, text) : 403;
+                }, canceled));
+                try
+                {
+                    await candidate.StartAsync(startup);
+                    return candidate;
+                }
+                catch (IOException error) when (port != 0 &&
+                    (error.InnerException is AddressInUseException || error.GetBaseException() is SocketException
+                        { SocketErrorCode: SocketError.AddressAlreadyInUse or SocketError.AccessDenied }))
+                {
+                    await candidate.DisposeAsync();
+                    return await StartReceiverAsync(0);
+                }
+                catch
+                {
+                    await candidate.DisposeAsync();
+                    throw;
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            ReportStartupFailure(error);
+        }
+
+        void ReportStartupFailure(Exception error)
+        {
+            if (startup.IsCancellationRequested) return;
+            string message = $"Burble couldn't {stage}.\n\n{error.GetBaseException().Message}";
+            try
+            {
+                window.BeginInvoke(() =>
+                {
+                    if (startup.IsCancellationRequested) return;
+                    startupDeadline.Stop();
+                    tray.StartupFailed(message);
+                });
+            }
+            catch (InvalidOperationException) { /* The window was closed before the error could be shown. */ }
+        }
+    }
+}

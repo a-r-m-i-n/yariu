@@ -18,7 +18,7 @@ private class Licensed(val name: String, val licence: String, val file: String)
 
 /**
  * Every library in the APK. A new implementation dependency adds itself here; Apache 2.0 covers
- * AndroidX, Compose, the Material icons, Kotlin, kotlinx.coroutines, OkHttp and Okio.
+ * AndroidX, Compose, the Material icons, Kotlin, kotlinx.coroutines, OkHttp, Okio and ZXing.
  */
 private val LICENSED = listOf(
     Licensed("Burble", "GNU General Public License 3.0", "GPL-3.0.txt"),
@@ -26,6 +26,7 @@ private val LICENSED = listOf(
     Licensed("AndroidX, Jetpack Compose and Material icons", "Apache License 2.0", "Apache-2.0.txt"),
     Licensed("Kotlin and kotlinx.coroutines", "Apache License 2.0", "Apache-2.0.txt"),
     Licensed("OkHttp and Okio", "Apache License 2.0", "Apache-2.0.txt"),
+    Licensed("ZXing and ZXing Android Embedded", "Apache License 2.0", "Apache-2.0.txt"),
 )
 
 /** Burble's licence and the open-source licences of what it bundles; a tap opens the full text. */

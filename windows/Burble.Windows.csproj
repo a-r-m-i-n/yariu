@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Burble</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="QRCoder" Version="1.9.0" GeneratePathProperty="true" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.15" GeneratePathProperty="true" />
+  </ItemGroup>
+  <Target Name="PublishLicences" AfterTargets="Publish">
+    <Copy SourceFiles="../LICENSE" DestinationFiles="$(PublishDir)licenses/Burble-GPL-3.0.txt" />
+    <Copy SourceFiles="$(PkgQRCoder)/LICENSE.txt" DestinationFiles="$(PublishDir)licenses/QRCoder-MIT.txt" />
+    <Copy SourceFiles="$(PkgSystem_Security_Cryptography_ProtectedData)/THIRD-PARTY-NOTICES.TXT"
+          DestinationFiles="$(PublishDir)licenses/ProtectedData-THIRD-PARTY-NOTICES.txt" />
+  </Target>
+  <Target Name="PublishRuntimeLicences" AfterTargets="Publish" Condition="'$(SelfContained)' == 'true'"
+          Outputs="%(ResolvedRuntimePack.FrameworkName)">
+    <ItemGroup>
+      <RuntimeLicence Include="%(ResolvedRuntimePack.PackageDirectory)/LICENSE*;%(ResolvedRuntimePack.PackageDirectory)/THIRD-PARTY-NOTICES*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(RuntimeLicence)" DestinationFolder="$(PublishDir)licenses/%(ResolvedRuntimePack.FrameworkName)" />
+  </Target>
+</Project>

@@ -8,9 +8,14 @@ import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.widget.Toast
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 import java.util.Properties
@@ -26,7 +31,7 @@ object Dictation {
         data object Listening : State
         /** Audio ended; waiting for the server's final text. */
         data object Finishing : State
-        /** [output] says where the text went: the field, clipboard or app. */
+        /** [output] says where the text went. */
         data class Done(val text: String, val output: Output) : State
         data class Error(
             val kind: ErrorKind,
@@ -41,15 +46,96 @@ object Dictation {
     }
 
     /** [UNSENT]: audio a stopped process left behind ([recover]). */
-    enum class ErrorKind { NO_MIC, NOTHING_HEARD, QUOTA, REJECTED, NETWORK, OTHER, UNSENT }
+    enum class ErrorKind {
+        NO_MIC, NOTHING_HEARD, QUOTA, REJECTED, NETWORK, OTHER, UNSENT,
+        WINDOWS_UNPAIRED, WINDOWS_OFFLINE, WINDOWS_NO_CONFIRMATION, WINDOWS_IDENTITY_CHANGED,
+        WINDOWS_NO_TARGET, WINDOWS_TOO_LONG, WINDOWS_UNSUPPORTED_TEXT, WINDOWS_INPUT_FAILED, WINDOWS_FAILED,
+        WINDOWS_INVALID_QR, WINDOWS_UPDATE_REQUIRED, WINDOWS_CLIPBOARD_BUSY, WINDOWS_FOLLOWUP_ENTER_FAILED,
+    }
+
+    enum class ReleaseAction { FINISH, DISCARD, FINISH_WITH_ENTER }
 
     private val main = Handler(Looper.getMainLooper())
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
 
-    /** The latest transcript stays available even after the overlay acknowledges [State.Done]. */
+    /** Only the latest transcript is kept, even if an output fails or the process restarts. */
     private val _transcript = MutableStateFlow<String?>(null)
     val transcript: StateFlow<String?> = _transcript.asStateFlow()
+    private val _syncError = MutableStateFlow<ErrorKind?>(null)
+    val syncError = _syncError.asStateFlow()
+    private val _manualWindowsInputSending = MutableStateFlow(false)
+    val manualWindowsInputSending = _manualWindowsInputSending.asStateFlow()
+    private val syncScope = CoroutineScope(Dispatchers.Main)
+    private var sendingToWindows: Job? = null
+    private val pendingWindowsKeys = ArrayDeque<WindowsSync.KeyStroke>()
+
+    fun restoreTranscript() {
+        _transcript.value = Prefs.latestTranscript()
+    }
+
+    /** Turning sync off or forgetting the PC cancels current and queued input. */
+    fun stopWindowsDelivery() {
+        enterAfterTranscript = null
+        val sending = sendingToWindows ?: return
+        sendingToWindows = null
+        sending.cancel()
+        pendingWindowsKeys.clear()
+        _manualWindowsInputSending.value = false
+        if (_state.value == State.Finishing) {
+            _transcript.value?.let { _state.value = State.Done(it, Output.IN_APP) }
+        }
+    }
+
+    private fun canSendWindowsInput(): Boolean =
+        sendingToWindows == null && !_state.value.recording
+
+    fun pressWindowsKey(key: WindowsSync.KeyStroke) {
+        if (!Prefs.settings.value.syncTranscript) return
+        if (pendingWindowsKeys.isNotEmpty()) {
+            // A held Backspace can repeat faster than the PC responds.
+            if (pendingWindowsKeys.size < MAX_PENDING_WINDOWS_KEYS) pendingWindowsKeys.addLast(key)
+            return
+        }
+        if (!canSendWindowsInput()) return
+        pendingWindowsKeys.addLast(key)
+        sendManualWindowsInput {
+            while (pendingWindowsKeys.isNotEmpty()) {
+                val error = WindowsSync.pressKey(pendingWindowsKeys.first())
+                // A failed stroke may have reached the PC; stop the sequence here.
+                if (error != null) return@sendManualWindowsInput error
+                pendingWindowsKeys.removeFirst()
+            }
+            null
+        }
+    }
+
+    fun resendTranscript(context: Context, text: String) {
+        if (!canSendWindowsInput() || WindowsSync.pairedPc.value == null || text != _transcript.value) return
+        val app = context.applicationContext
+        sendManualWindowsInput {
+            val error = WindowsSync.send(text)
+            if (error == null) {
+                Toast.makeText(app, R.string.transcript_resent, Toast.LENGTH_SHORT).show()
+            }
+            error
+        }
+    }
+
+    private fun sendManualWindowsInput(send: suspend () -> ErrorKind?) {
+        _manualWindowsInputSending.value = true
+        sendingToWindows = syncScope.launch {
+            try {
+                _syncError.value = send()
+            } finally {
+                if (sendingToWindows === coroutineContext[Job]) {
+                    sendingToWindows = null
+                    pendingWindowsKeys.clear()
+                    _manualWindowsInputSending.value = false
+                }
+            }
+        }
+    }
 
     private val _inApp = MutableStateFlow(false)
     val inApp: StateFlow<Boolean> = _inApp.asStateFlow()
@@ -62,6 +148,12 @@ object Dictation {
     val level: StateFlow<Float> = _level.asStateFlow()
 
     private var session: DictationSession? = null
+    private var enterAfterTranscript: DictationSession? = null
+    private class Hold(val session: DictationSession) {
+        var result: Result<String>? = null
+    }
+    private var activeHold: Hold? = null
+
     /** The field the dictation started in; the text goes back there even if it lost focus. */
     private var target: InsertionService.Target? = null
     private var debug = false
@@ -69,6 +161,7 @@ object Dictation {
     @Volatile private var levelOverride: Float? = null
 
     fun toggle(context: Context, inApp: Boolean = false) {
+        if (_manualWindowsInputSending.value) return
         when (_state.value) {
             State.Listening -> stop()
             // The session is no longer active while finishing; starting here would run two.
@@ -77,20 +170,28 @@ object Dictation {
         }
     }
 
-    /** The release can only stop the session this press started or found listening. */
-    fun holdInApp(context: Context): (() -> Unit)? {
+    /** The release can only finish or discard the session this press started or found listening. */
+    fun holdInApp(context: Context): ((ReleaseAction) -> Unit)? {
         if (_state.value != State.Listening) toggle(context, inApp = true)
         val held = session ?: return null
         if (_state.value != State.Listening) return null
-        return {
-            if (session === held && _state.value == State.Listening) stop()
+        val hold = Hold(held)
+        activeHold = hold
+        return { action ->
+            if (session === held && activeHold === hold) {
+                when (action) {
+                    ReleaseAction.FINISH -> stop()
+                    ReleaseAction.DISCARD -> cancel()
+                    ReleaseAction.FINISH_WITH_ENTER -> stop(sendEnter = true)
+                }
+            }
         }
     }
 
     /** [mic] replaces the microphone; for the debug build's test hooks, as [DebugAudio] does. */
     fun start(context: Context, mic: (() -> PcmSource)? = null, inApp: Boolean = false) {
         val app = context.applicationContext
-        if (session?.isActive == true) return
+        if (sendingToWindows != null || session?.isActive == true) return
         Latency.start("tap")
         if (app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED) {
@@ -100,6 +201,8 @@ object Dictation {
         this.app = app
         // A failed dictation never gets here: a tap retries it.
         session?.cancel()
+        activeHold = null
+        enterAfterTranscript = null
         InsertionService.instance?.forgetTapped()
         target = if (inApp) null else InsertionService.instance?.captureTarget()
         Log.d(TAG, "started; start field in ${target?.packageName ?: "none"}")
@@ -112,7 +215,7 @@ object Dictation {
             language = languages.firstOrNull() ?: Locale.getDefault().toLanguageTag(),
             extraLanguages = languages.drop(1),
             // The field's app, never Burble's own: Gboard sends the app being typed into.
-            triggerApp = target?.packageName?.takeIf { it != app.packageName },
+            triggerApp = target?.packageName?.takeIf { !settings.syncTranscript && it != app.packageName },
         )
         val dir = File(pendingDir(app), System.currentTimeMillis().toString())
         saveRequest(dir, request)
@@ -127,12 +230,11 @@ object Dictation {
                 if (debug) Log.d(TAG, "level %.2f".format(l))
             },
             onResult = { r -> main.post { finish(app, s, r) } },
-            // A stop after silence: the bubble shows it's getting the text, not still listening.
             onAudioEnd = {
                 main.post {
                     if (session === s && _state.value == State.Listening) {
                         _level.value = 0f
-                        _state.value = State.Finishing
+                        if (activeHold?.session !== s) _state.value = State.Finishing
                     }
                 }
             },
@@ -146,13 +248,19 @@ object Dictation {
     }
 
     /** Ends the audio and waits for the final text. */
-    fun stop() {
+    fun stop(sendEnter: Boolean = false) {
+        if (sendEnter && _state.value != State.Listening) return
         val s = session ?: return
-        if (!s.isActive) return
+        val hold = activeHold?.takeIf { it.session === s }
+        if (!s.isActive && hold == null) return
+        activeHold = null
+        enterAfterTranscript = s.takeIf { sendEnter && Prefs.settings.value.syncTranscript }
         Latency.mark("stop tap")
         s.stop()
         _level.value = 0f
         _state.value = State.Finishing
+        val context = app ?: return
+        hold?.result?.let { finish(context, s, it) }
     }
 
     /**
@@ -175,6 +283,12 @@ object Dictation {
 
     /** Drops the dictation without delivering anything. */
     fun cancel() {
+        activeHold = null
+        enterAfterTranscript = null
+        sendingToWindows?.cancel()
+        sendingToWindows = null
+        pendingWindowsKeys.clear()
+        _manualWindowsInputSending.value = false
         session?.cancel()
         session = null
         target = null
@@ -278,6 +392,14 @@ object Dictation {
 
     private fun finish(context: Context, from: DictationSession?, r: Result<String>) {
         if (_state.value == State.Idle || from !== session) return // cancelled or replaced
+        val hold = activeHold
+        if (hold != null && hold.session === from) {
+            // If audio ends on its own, wait for the gesture before publishing any result.
+            hold.result = r
+            return
+        }
+        val sendEnter = from != null && enterAfterTranscript === from
+        enterAfterTranscript = null
         Latency.mark("result on the main thread")
         _level.value = 0f
         // A failed dictation keeps its session, and with it the audio and the field, for retry.
@@ -285,16 +407,21 @@ object Dictation {
         val into = target
         val text = r.getOrNull()
         if (text != null && text.isNotBlank()) {
+            _transcript.value = text
+            Prefs.saveTranscript(text)
+            _syncError.value = null
             // The audio goes once the words are in a field or on the clipboard. Cancelled or
             // replaced while the field is read back, the dictation delivers nothing more.
             val current = { _state.value != State.Idle && from === session }
             val complete: (State.Done) -> Unit = { done ->
                 dropSession()
-                _transcript.value = done.text
                 _state.value = done
             }
-            if (_inApp.value) complete(State.Done(text, Output.IN_APP))
-            else deliver(context, text, into, current, complete)
+            when {
+                Prefs.settings.value.syncTranscript -> sendToWindows(context, text, sendEnter)
+                _inApp.value -> complete(State.Done(text, Output.IN_APP))
+                else -> deliver(context, text, into, current, complete)
+            }
             return
         }
         val next = r.fold(
@@ -307,6 +434,27 @@ object Dictation {
         // A failure keeps the audio.
         if (!retryable) dropSession()
         _state.value = next
+    }
+
+    private fun sendToWindows(context: Context, text: String, sendEnter: Boolean) {
+        // The finished text is already saved on the phone. A delivery failure must not
+        // leave audio to be recovered and transcribed a second time.
+        dropSession()
+        _state.value = State.Finishing
+        InsertionService.instance?.showKeyboard()
+        sendingToWindows = syncScope.launch {
+            val error = WindowsSync.send(text, thenEnter = sendEnter)
+            sendingToWindows = null
+            _syncError.value = error
+            if (error == null || error == ErrorKind.WINDOWS_FOLLOWUP_ENTER_FAILED) {
+                _state.value = State.Done(text, Output.WINDOWS)
+            } else {
+                _state.value = State.Error(error)
+            }
+            if (error != null && !_inApp.value && (!Prefs.settings.value.bubbleOn || InsertionService.instance == null)) {
+                Toast.makeText(context, error.message(), Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     /**
@@ -418,6 +566,7 @@ object Dictation {
 
     private const val REQUEST = "request.properties"
     private const val IN_APP = "in-app"
+    private const val MAX_PENDING_WINDOWS_KEYS = 32
     /**
      * The waits between reads of a field after an insertion: 0.7 s in all. An EditText shows
      * the words at the first read; a Compose field a frame or more later.
@@ -435,4 +584,17 @@ internal fun Dictation.ErrorKind.message() = when (this) {
     Dictation.ErrorKind.NETWORK -> R.string.overlay_panel_network
     Dictation.ErrorKind.OTHER -> R.string.overlay_panel_other
     Dictation.ErrorKind.UNSENT -> R.string.overlay_panel_unsent
+    Dictation.ErrorKind.WINDOWS_UNPAIRED -> R.string.sync_unpaired
+    Dictation.ErrorKind.WINDOWS_OFFLINE -> R.string.sync_offline
+    Dictation.ErrorKind.WINDOWS_NO_CONFIRMATION -> R.string.sync_no_confirmation
+    Dictation.ErrorKind.WINDOWS_IDENTITY_CHANGED -> R.string.sync_identity_changed
+    Dictation.ErrorKind.WINDOWS_NO_TARGET -> R.string.sync_no_target
+    Dictation.ErrorKind.WINDOWS_UPDATE_REQUIRED -> R.string.sync_update_required
+    Dictation.ErrorKind.WINDOWS_CLIPBOARD_BUSY -> R.string.sync_clipboard_busy
+    Dictation.ErrorKind.WINDOWS_TOO_LONG -> R.string.sync_too_long
+    Dictation.ErrorKind.WINDOWS_UNSUPPORTED_TEXT -> R.string.sync_unsupported_text
+    Dictation.ErrorKind.WINDOWS_INPUT_FAILED -> R.string.sync_input_failed
+    Dictation.ErrorKind.WINDOWS_FAILED -> R.string.sync_failed
+    Dictation.ErrorKind.WINDOWS_FOLLOWUP_ENTER_FAILED -> R.string.sync_followup_enter_failed
+    Dictation.ErrorKind.WINDOWS_INVALID_QR -> R.string.sync_invalid_qr
 }

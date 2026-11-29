@@ -1,6 +1,7 @@
 package dev.silver.burble.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
@@ -13,11 +14,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BugReport
@@ -54,16 +58,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.annotation.StringRes
 import dev.silver.burble.BubbleShow
 import dev.silver.burble.Dictation
 import dev.silver.burble.R
 import dev.silver.burble.Report
 import dev.silver.burble.Settings
+import dev.silver.burble.WindowsSync
+import dev.silver.burble.recording
 
 class HomeActions(
     val access: AccessActions,
@@ -73,8 +81,13 @@ class HomeActions(
     val copy: (String) -> Unit = {},
     val closeReport: () -> Unit = {},
     val toggleDictation: () -> Unit = {},
-    val holdDictation: () -> (() -> Unit)? = { null },
+    val holdDictation: () -> ((Dictation.ReleaseAction) -> Unit)? = { null },
+    val discardDictation: () -> Unit = {},
     val copyTranscript: (String) -> Unit = {},
+    val toggleSync: (Boolean) -> Unit = {},
+    val pressWindowsKey: (WindowsSync.KeyStroke) -> Unit = {},
+    val resendTranscript: (String) -> Unit = {},
+    val finishDictationWithEnter: () -> Unit = {},
 ) {
     companion object {
         val None = HomeActions(AccessActions.None, {}, {}, {})
@@ -84,14 +97,14 @@ class HomeActions(
 internal const val SOURCE = "https://github.com/T0mSIlver/burble"
 
 /** Home and the pages under it, each opened from the one before it in the stack. */
-enum class Page { HOME, BUBBLE_SETTINGS, ADVANCED, LANGUAGES, LOOK, ABOUT, LICENCES, LICENCE, REPORT }
+enum class Page { HOME, BUBBLE_SETTINGS, ADVANCED, LANGUAGES, LOOK, ABOUT, LICENCES, LICENCE, REPORT, SYNC }
 
 private val PagesSaver = listSaver<List<Page>, String>(
     save = { it.map(Page::name) },
     restore = { names ->
         val pages = names.map(Page::valueOf)
         // Older builds opened the settings pages directly from Home.
-        if (pages.size > 1 && pages[1] != Page.BUBBLE_SETTINGS) {
+        if (pages.size > 1 && pages[1] !in listOf(Page.BUBBLE_SETTINGS, Page.SYNC)) {
             listOf(Page.HOME, Page.BUBBLE_SETTINGS) + pages.drop(1)
         } else {
             pages
@@ -117,6 +130,9 @@ fun Home(
     test: TestAudio.State = TestAudio.State.Idle,
     dictation: Dictation.State = Dictation.State.Idle,
     transcript: String? = null,
+    pairedPc: String? = null,
+    syncError: Dictation.ErrorKind? = null,
+    manualWindowsInputSending: Boolean = false,
 ) {
     var stack by rememberSaveable(stateSaver = PagesSaver) { mutableStateOf(listOf(Page.HOME) + pages) }
     var licence by rememberSaveable { mutableIntStateOf(0) }
@@ -148,28 +164,56 @@ fun Home(
                 )
             },
         ) { padding ->
-            Column(
+            BoxWithConstraints(
                 Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
             ) {
-                Column(Modifier.weight(1f).padding(bottom = 8.dp)) {
-                    MainSwitch(
-                        on = settings.bubbleOn,
-                        enabled = access.ready,
-                        onOpenSettings = { open(Page.BUBBLE_SETTINGS) },
-                        onChange = { on -> set { it.copy(bubbleOn = on) } },
-                    )
-                    Transcript(
-                        transcript,
-                        actions.copyTranscript,
-                        Modifier.weight(1f, fill = false).padding(top = 24.dp),
+                // On short screens the page scrolls, so the transcript's actions stay reachable.
+                val scrollPage = maxHeight < 480.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+                Column(if (scrollPage) Modifier.verticalScroll(rememberScrollState()) else Modifier.fillMaxHeight()) {
+                    val spaceAboveMic = if (scrollPage) Modifier else Modifier.weight(1f)
+                    Column(spaceAboveMic.fillMaxWidth().padding(bottom = 8.dp)) {
+                        MainSwitch(
+                            label = R.string.use_burble,
+                            settingsLabel = R.string.bubble_settings,
+                            on = settings.bubbleOn,
+                            enabled = access.ready,
+                            onOpenSettings = { open(Page.BUBBLE_SETTINGS) },
+                            onChange = { on -> set { it.copy(bubbleOn = on) } },
+                        )
+                        MainSwitch(
+                            label = R.string.sync_transcript,
+                            settingsLabel = R.string.sync_settings,
+                            on = settings.syncTranscript,
+                            enabled = true,
+                            onOpenSettings = { open(Page.SYNC) },
+                            onChange = { on ->
+                                actions.toggleSync(on)
+                                if (on && pairedPc == null) open(Page.SYNC)
+                            },
+                        )
+                        val transcriptSpace = if (scrollPage) Modifier.heightIn(max = 280.dp) else Modifier.weight(1f, fill = false)
+                        Transcript(
+                            transcript = transcript,
+                            onCopy = actions.copyTranscript,
+                            onResend = actions.resendTranscript,
+                            resendEnabled = pairedPc != null && !dictation.recording && !manualWindowsInputSending,
+                            modifier = transcriptSpace.padding(top = 24.dp),
+                            syncError = syncError,
+                        )
+                    }
+                    PushToTalk(
+                        dictation = dictation,
+                        onToggle = actions.toggleDictation,
+                        onHold = actions.holdDictation,
+                        onDiscard = actions.discardDictation,
+                        onFinishWithEnter = actions.finishDictationWithEnter,
+                        modifier = Modifier.padding(bottom = 16.dp),
+                        syncError = syncError,
+                        syncEnabled = settings.syncTranscript,
+                        manualWindowsInputSending = manualWindowsInputSending,
+                        onWindowsKey = actions.pressWindowsKey,
                     )
                 }
-                PushToTalk(
-                    dictation = dictation,
-                    onToggle = actions.toggleDictation,
-                    onHold = actions.holdDictation,
-                    modifier = Modifier.padding(bottom = 16.dp),
-                )
             }
         }
     }
@@ -177,6 +221,7 @@ fun Home(
         when (p) {
             Page.HOME -> HomeMain()
             Page.BUBBLE_SETTINGS -> BubbleSettings(settings, access, actions, version, open, onBack = close(p))
+            Page.SYNC -> SyncSettings(pairedPc, onBack = close(p))
             Page.ADVANCED -> Advanced(settings, keyboard, actions, onLanguages = { open(Page.LANGUAGES) }, onBack = close(p))
             Page.LANGUAGES -> LanguagesScreen(
                 current = settings.languages,
@@ -199,10 +244,17 @@ fun Home(
  * switch is disabled because the app lacks access.
  */
 @Composable
-private fun MainSwitch(on: Boolean, enabled: Boolean, onOpenSettings: () -> Unit, onChange: (Boolean) -> Unit) {
+private fun MainSwitch(
+    @StringRes label: Int,
+    @StringRes settingsLabel: Int,
+    on: Boolean,
+    enabled: Boolean,
+    onOpenSettings: () -> Unit,
+    onChange: (Boolean) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
-    val title = stringResource(R.string.use_burble)
-    val settingsTitle = stringResource(R.string.bubble_settings)
+    val title = stringResource(label)
+    val settingsTitle = stringResource(settingsLabel)
     val active = enabled && on
     Surface(
         color = if (active) colors.primaryContainer else colors.surfaceContainerHighest,
