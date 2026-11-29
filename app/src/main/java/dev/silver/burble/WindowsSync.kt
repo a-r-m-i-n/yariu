@@ -3,8 +3,12 @@ package dev.silver.burble
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -14,8 +18,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
 import java.io.IOException
 import java.net.Proxy
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.cert.Certificate
 import java.security.cert.CertificateException
@@ -29,6 +37,30 @@ import kotlin.coroutines.resume
 
 /** One paired Windows receiver. The QR code authenticates its certificate and expires on the PC. */
 object WindowsSync {
+    internal enum class TrackpadEvent(val code: Int) {
+        HEARTBEAT(0), MOVE(1), WHEEL(2), LEFT_DOWN(3), LEFT_UP(4), RIGHT_DOWN(5), RIGHT_UP(6),
+        LEFT_CLICK(7), RIGHT_CLICK(8), SWIPE_UP(9), SWIPE_DOWN(10), SWIPE_LEFT(11), SWIPE_RIGHT(12),
+    }
+
+    internal sealed interface TrackpadState {
+        data object Connecting : TrackpadState
+        data class Failed(val message: Int) : TrackpadState
+
+        class Connected(private val socket: WebSocket) : TrackpadState {
+            fun send(event: TrackpadEvent, x: Int = 0, y: Int = 0) {
+                // Don't replay a backlog of pointer input over a stalled connection.
+                if (socket.queueSize() > 512) {
+                    socket.cancel()
+                    return
+                }
+                val packet = ByteBuffer.allocate(5).put(event.code.toByte())
+                    .putShort(x.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+                    .putShort(y.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+                socket.send(packet.array().toByteString())
+            }
+        }
+    }
+
     enum class KeyStroke(internal val endpoint: String) {
         ENTER("enter"),
         SHIFT_ENTER("enter/shift"),
@@ -113,6 +145,61 @@ object WindowsSync {
         return sendInput(pc, key.endpoint, ByteArray(0))
     }
 
+    internal fun trackpad() = callbackFlow<TrackpadState> {
+        val pc = receiver
+        if (pc == null) {
+            trySend(TrackpadState.Failed(R.string.sync_unpaired))
+            close()
+            return@callbackFlow
+        }
+
+        fun fail(message: Int) {
+            trySend(TrackpadState.Failed(message))
+            close()
+        }
+
+        val client = clientBuilder(pc).pingInterval(3, TimeUnit.SECONDS).build()
+        val request = Request.Builder().url("wss://${pc.address}:${pc.port}/v1/trackpad")
+            .header("Authorization", "Bearer ${pc.secret}")
+            .build()
+        val socket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                trySend(TrackpadState.Connected(webSocket))
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+                fail(when (code) {
+                    1008 -> R.string.sync_unpaired
+                    1011 -> R.string.trackpad_input_failed
+                    else -> R.string.sync_offline
+                })
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                fail(when (response?.code) {
+                    403 -> R.string.sync_unpaired
+                    404 -> R.string.sync_update_required
+                    409 -> R.string.trackpad_in_use
+                    else -> (t as? IOException)?.let { networkError(it, headersStarted = false).message() }
+                        ?: R.string.sync_offline
+                })
+            }
+        })
+        val heartbeat = launch {
+            val connected = TrackpadState.Connected(socket)
+            while (true) {
+                delay(2_000)
+                connected.send(TrackpadEvent.HEARTBEAT)
+            }
+        }
+        awaitClose {
+            heartbeat.cancel()
+            socket.close(1000, null)
+            client.connectionPool.evictAll()
+        }
+    }
+
     private suspend fun sendInput(pc: Receiver, endpoint: String, bytes: ByteArray): Dictation.ErrorKind? {
         val reply = request(pc, endpoint, bytes)
         return reply.error ?: when (reply.code) {
@@ -148,21 +235,25 @@ object WindowsSync {
 
     private class Reply(val code: Int = 0, val token: String? = null, val error: Dictation.ErrorKind? = null)
 
+    private fun clientBuilder(pc: Receiver): OkHttpClient.Builder {
+        val trust = PinnedCertificate(pc.fingerprint)
+        val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+        return OkHttpClient.Builder()
+            .sslSocketFactory(tls.socketFactory, trust)
+            // The exact leaf is authenticated by the QR pin, independently of its name.
+            .hostnameVerifier { ip, session ->
+                ip == pc.address && trust.matches(session.peerCertificates.firstOrNull())
+            }
+            .proxy(Proxy.NO_PROXY)
+            .followRedirects(false)
+            .retryOnConnectionFailure(false)
+            .connectTimeout(3, TimeUnit.SECONDS)
+    }
+
     private suspend fun request(pc: Receiver, endpoint: String, bytes: ByteArray): Reply =
         suspendCancellableCoroutine { continuation ->
-            val trust = PinnedCertificate(pc.fingerprint)
-            val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
             val headersStarted = AtomicBoolean()
-            val client = OkHttpClient.Builder()
-                .sslSocketFactory(tls.socketFactory, trust)
-                // The exact leaf is authenticated by the QR pin, independently of its name.
-                .hostnameVerifier { ip, session ->
-                    ip == pc.address && trust.matches(session.peerCertificates.firstOrNull())
-                }
-                .proxy(Proxy.NO_PROXY)
-                .followRedirects(false)
-                .retryOnConnectionFailure(false)
-                .connectTimeout(3, TimeUnit.SECONDS)
+            val client = clientBuilder(pc)
                 .callTimeout(7, TimeUnit.SECONDS)
                 .eventListener(object : EventListener() {
                     override fun requestHeadersStart(call: Call) { headersStarted.set(true) }

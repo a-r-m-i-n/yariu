@@ -97,14 +97,14 @@ class HomeActions(
 internal const val SOURCE = "https://github.com/T0mSIlver/burble"
 
 /** Home and the pages under it, each opened from the one before it in the stack. */
-enum class Page { HOME, BUBBLE_SETTINGS, ADVANCED, LANGUAGES, LOOK, ABOUT, LICENCES, LICENCE, REPORT, SYNC }
+enum class Page { HOME, BUBBLE_SETTINGS, ADVANCED, LANGUAGES, LOOK, ABOUT, LICENCES, LICENCE, REPORT, SYNC, TRACKPAD }
 
 private val PagesSaver = listSaver<List<Page>, String>(
     save = { it.map(Page::name) },
     restore = { names ->
         val pages = names.map(Page::valueOf)
         // Older builds opened the settings pages directly from Home.
-        if (pages.size > 1 && pages[1] !in listOf(Page.BUBBLE_SETTINGS, Page.SYNC)) {
+        if (pages.size > 1 && pages[1] !in listOf(Page.BUBBLE_SETTINGS, Page.SYNC, Page.TRACKPAD)) {
             listOf(Page.HOME, Page.BUBBLE_SETTINGS) + pages.drop(1)
         } else {
             pages
@@ -212,6 +212,7 @@ fun Home(
                         syncEnabled = settings.syncTranscript,
                         manualWindowsInputSending = manualWindowsInputSending,
                         onWindowsKey = actions.pressWindowsKey,
+                        onOpenTrackpad = { open(Page.TRACKPAD) },
                     )
                 }
             }
@@ -222,6 +223,11 @@ fun Home(
             Page.HOME -> HomeMain()
             Page.BUBBLE_SETTINGS -> BubbleSettings(settings, access, actions, version, open, onBack = close(p))
             Page.SYNC -> SyncSettings(pairedPc, onBack = close(p))
+            Page.TRACKPAD -> WindowsTrackpad(
+                active = stack.last() == p && settings.syncTranscript,
+                pairedPc = pairedPc,
+                onBack = close(p),
+            )
             Page.ADVANCED -> Advanced(settings, keyboard, actions, onLanguages = { open(Page.LANGUAGES) }, onBack = close(p))
             Page.LANGUAGES -> LanguagesScreen(
                 current = settings.languages,

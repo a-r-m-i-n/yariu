@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -153,6 +154,7 @@ internal fun PushToTalk(
     syncEnabled: Boolean = false,
     manualWindowsInputSending: Boolean = false,
     onWindowsKey: (KeyStroke) -> Unit = {},
+    onOpenTrackpad: () -> Unit = {},
 ) {
     val listening = dictation == Dictation.State.Listening
     val finishing = dictation == Dictation.State.Finishing
@@ -216,10 +218,23 @@ internal fun PushToTalk(
                         )
                     }
                 } else if (syncEnabled) {
-                    WindowsKeyboardButton(
-                        !finishing, manualWindowsInputSending, syncError, onWindowsKey,
-                        modifier = sideButtonSize,
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        WindowsKeyboardButton(
+                            !finishing, manualWindowsInputSending, syncError, onWindowsKey,
+                            modifier = Modifier.size(64.dp),
+                        )
+                        WindowsKeyButton(
+                            icon = Icons.Filled.Mouse,
+                            label = stringResource(R.string.trackpad_title),
+                            enabled = !finishing && !manualWindowsInputSending,
+                            onClick = onOpenTrackpad,
+                            modifier = Modifier.size(64.dp),
+                            iconModifier = Modifier.size(32.dp),
+                        )
+                    }
                 }
             }
             Box(

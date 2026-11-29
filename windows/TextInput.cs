@@ -41,7 +41,27 @@ internal static class TextInput
         ["ctrl-tab"] = (TabKey, [ControlKey]),
         ["win-tab"] = (TabKey, [WindowsKey]),
         ["alt-tab"] = (TabKey, [AltKey]),
+        ["alt-shift-tab"] = (TabKey, [AltKey, ShiftKey]),
+        ["win-d"] = (0x44, [WindowsKey]),
     };
+
+    internal enum MouseAction : uint
+    {
+        Move = 0x0001, LeftDown = 0x0002, LeftUp = 0x0004,
+        RightDown = 0x0008, RightUp = 0x0010, Wheel = 0x0800,
+    }
+
+    internal static bool SendMouse(MouseAction action, int x = 0, int y = 0, int wheel = 0)
+    {
+        var input = new Input
+        {
+            Data = new InputData
+            {
+                Mouse = new MouseInput { X = x, Y = y, Data = unchecked((uint)wheel), Flags = (uint)action },
+            },
+        };
+        return SendInput(1, [input], Marshal.SizeOf<Input>()) == 1;
+    }
 
     public static int Insert(InputMode mode, string value)
     {

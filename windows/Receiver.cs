@@ -48,6 +48,13 @@ internal static class Receiver
         });
 
         var app = builder.Build();
+        app.UseWebSockets();
+        var trackpad = new TrackpadReceiver();
+        app.Map("/v1/trackpad", async (HttpContext context) =>
+        {
+            string key = Bearer(context.Request);
+            await trackpad.Receive(context, () => pairing.IsAuthorized(key), app.Lifetime.ApplicationStopping);
+        });
         app.MapPost("/v1/pair", (HttpRequest request) =>
         {
             if (request.ContentLength != 0) return Results.BadRequest();

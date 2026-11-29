@@ -374,7 +374,7 @@ private fun WindowsKeyWithMenu(
 }
 
 @Composable
-private fun WindowsKeyButton(
+internal fun WindowsKeyButton(
     icon: ImageVector?,
     label: String,
     enabled: Boolean,

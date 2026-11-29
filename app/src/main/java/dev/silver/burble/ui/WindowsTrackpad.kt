@@ -1,0 +1,321 @@
+package dev.silver.burble.ui
+
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import dev.silver.burble.R
+import dev.silver.burble.WindowsSync
+import dev.silver.burble.WindowsSync.TrackpadEvent
+import dev.silver.burble.WindowsSync.TrackpadState
+import kotlin.math.abs
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun WindowsTrackpad(active: Boolean, pairedPc: String?, onBack: () -> Unit) {
+    var attempt by remember { mutableIntStateOf(0) }
+    var state by remember(active, pairedPc, attempt) { mutableStateOf<TrackpadState>(TrackpadState.Connecting) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(active, pairedPc, attempt, lifecycle) {
+        if (!active) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            state = TrackpadState.Connecting
+            try {
+                WindowsSync.trackpad().collect { state = it }
+            } finally {
+                // Keep an error visible until retry, but stop taking input as soon as the session ends.
+                if (state is TrackpadState.Connected) state = TrackpadState.Connecting
+            }
+        }
+    }
+
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(stringResource(R.string.trackpad_title)) },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back))
+                }
+            },
+        )
+    }) { padding ->
+        val current = state
+        if (current is TrackpadState.Connected) {
+            TrackpadControls(current, Modifier.fillMaxSize().padding(padding).padding(16.dp))
+        } else {
+            Column(
+                Modifier.fillMaxSize().padding(padding).padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    stringResource((current as? TrackpadState.Failed)?.message ?: R.string.trackpad_connecting),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    textAlign = TextAlign.Center,
+                )
+                if (current is TrackpadState.Failed && pairedPc != null) {
+                    TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.trackpad_retry)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackpadControls(connection: TrackpadState.Connected, modifier: Modifier) {
+    var leftHeld by remember(connection) { mutableStateOf(false) }
+    var rightHeld by remember(connection) { mutableStateOf(false) }
+    var tapDragging by remember(connection) { mutableStateOf(false) }
+    fun updateLeftButton(held: Boolean, dragging: Boolean) {
+        val wasDown = leftHeld || tapDragging
+        leftHeld = held
+        tapDragging = dragging
+        val isDown = held || dragging
+        if (wasDown != isDown) {
+            connection.send(if (isDown) TrackpadEvent.LEFT_DOWN else TrackpadEvent.LEFT_UP)
+        }
+    }
+
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().weight(1f).pointerInput(connection) {
+                trackpadGestures(
+                    connection,
+                    mouseButtonHeld = { leftHeld || rightHeld },
+                    onDragChange = { updateLeftButton(leftHeld, it) },
+                )
+            },
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            shape = MaterialTheme.shapes.large,
+        ) {}
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MouseButton(
+                stringResource(R.string.trackpad_left_button), connection, TrackpadEvent.LEFT_CLICK, Modifier.weight(1f),
+                onHoldChange = { updateLeftButton(it, tapDragging) },
+            )
+            MouseButton(
+                stringResource(R.string.trackpad_right_button), connection, TrackpadEvent.RIGHT_CLICK, Modifier.weight(1f),
+                onHoldChange = {
+                    rightHeld = it
+                    connection.send(if (it) TrackpadEvent.RIGHT_DOWN else TrackpadEvent.RIGHT_UP)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MouseButton(
+    label: String,
+    connection: TrackpadState.Connected,
+    click: TrackpadEvent,
+    modifier: Modifier,
+    onHoldChange: (Boolean) -> Unit,
+) {
+    var pressed by remember(connection) { mutableStateOf(false) }
+    Surface(
+        modifier = modifier.heightIn(min = 56.dp)
+            .semantics {
+                role = Role.Button
+                onClick { connection.send(click); true }
+            }
+            .onKeyEvent {
+                val activate = it.key == Key.Enter || it.key == Key.Spacebar || it.key == Key.DirectionCenter
+                if (activate && it.type == KeyEventType.KeyUp) connection.send(click)
+                activate
+            }
+            .focusable()
+            .pointerInput(connection, click) {
+                awaitEachGesture {
+                    val finger = awaitFirstDown()
+                    finger.consume()
+                    pressed = true
+                    onHoldChange(true)
+                    try {
+                        do {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == finger.id } ?: break
+                            if (change.isConsumed) break
+                            change.consume()
+                        } while (change.pressed)
+                    } finally {
+                        pressed = false
+                        onHoldChange(false)
+                    }
+                }
+            },
+        shape = MaterialTheme.shapes.medium,
+        color = if (pressed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Box(Modifier.padding(8.dp), contentAlignment = Alignment.Center) {
+            Text(label, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+private suspend fun PointerInputScope.trackpadGestures(
+    connection: TrackpadState.Connected,
+    mouseButtonHeld: () -> Boolean,
+    onDragChange: (Boolean) -> Unit,
+) {
+    val swipeDistance = 56.dp.toPx()
+    val wheelDistance = 36.dp.toPx()
+    val doubleTapDistance = 100.dp.toPx()
+    val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
+    val doubleTapWindow = viewConfiguration.doubleTapMinTimeMillis..doubleTapTimeout
+    val moveScale = 1.8f / density
+    var previousTap: PointerInputChange? = null
+    awaitEachGesture {
+        val prior = previousTap
+        previousTap = null
+        // Windows can act on a double-click as soon as the second down arrives. Wait to see
+        // whether a second touch is a click or a drag before sending the first click.
+        val nextDown = prior?.let { withTimeoutOrNull(doubleTapTimeout) { awaitFirstDown() } }
+        if (prior != null && nextDown == null) connection.send(TrackpadEvent.LEFT_CLICK)
+        val first = nextDown ?: awaitFirstDown()
+        first.consume()
+        var pendingFirstClick = nextDown != null &&
+            first.uptimeMillis - prior.uptimeMillis in doubleTapWindow &&
+            (first.position - prior.position).getDistance() <= doubleTapDistance && !mouseButtonHeld()
+        if (nextDown != null && !pendingFirstClick) connection.send(TrackpadEvent.LEFT_CLICK)
+        var fingerCount = 1
+        var ending = false
+        var tap = !mouseButtonHeld()
+        var distance = Offset.Zero
+        var moved = false
+        var carry = Offset.Zero
+        var swipeSent = false
+        var dragging = false
+
+        try {
+            while (true) {
+                val event = awaitPointerEvent()
+                if (event.changes.any { it.isConsumed }) break
+                val fingers = event.changes.filter { it.pressed }
+                event.changes.forEach { it.consume() }
+                tap = tap && !mouseButtonHeld()
+                if (fingers.isEmpty()) {
+                    val last = event.changes.firstOrNull { it.id == first.id }
+                    if (pendingFirstClick) connection.send(TrackpadEvent.LEFT_CLICK)
+                    if (tap && last != null && !moved && last.uptimeMillis - first.uptimeMillis <= 250L &&
+                        (last.position - first.position).getDistance() < viewConfiguration.touchSlop
+                    ) {
+                        if (pendingFirstClick) connection.send(TrackpadEvent.LEFT_CLICK) else previousTap = last
+                    }
+                    break
+                }
+
+                // After fingers lift, wait for the next gesture instead of changing scroll into movement.
+                if (fingers.size < fingerCount) ending = true
+                if (ending) continue
+                if (fingers.size != fingerCount || fingers.any { !it.previousPressed }) {
+                    if (dragging) break
+                    if (pendingFirstClick) {
+                        connection.send(TrackpadEvent.LEFT_CLICK)
+                        pendingFirstClick = false
+                    }
+                    fingerCount = fingers.size
+                    tap = false
+                    distance = Offset.Zero
+                    moved = false
+                    carry = Offset.Zero
+                    continue
+                }
+
+                val delta = fingers.fold(Offset.Zero) { total, finger ->
+                    total + (finger.position - finger.previousPosition)
+                } / fingerCount.toFloat()
+                distance += delta
+                val startDrag = !moved && pendingFirstClick && tap
+                if (!moved) {
+                    if (distance.getDistance() < viewConfiguration.touchSlop) continue
+                    moved = true
+                }
+                when (fingerCount) {
+                    1 -> {
+                        // Commit the held click before moving the cursor. A second tap without motion stays a click.
+                        if (startDrag) {
+                            pendingFirstClick = false
+                            dragging = true
+                            onDragChange(true)
+                        }
+                        carry += (if (startDrag) distance else delta) * moveScale
+                        val x = carry.x.toInt()
+                        val y = carry.y.toInt()
+                        if (x != 0 || y != 0) {
+                            connection.send(TrackpadEvent.MOVE, x, y)
+                            carry -= Offset(x.toFloat(), y.toFloat())
+                        }
+                    }
+                    2 -> {
+                        carry += Offset(0f, delta.y / wheelDistance)
+                        val steps = carry.y.toInt()
+                        if (steps != 0) {
+                            connection.send(TrackpadEvent.WHEEL, y = steps * 120)
+                            carry -= Offset(0f, steps.toFloat())
+                        }
+                    }
+                    3 -> if (!swipeSent && maxOf(abs(distance.x), abs(distance.y)) >= swipeDistance) {
+                        val shortcut = when {
+                            abs(distance.x) >= abs(distance.y) && distance.x < 0 -> TrackpadEvent.SWIPE_LEFT
+                            abs(distance.x) >= abs(distance.y) -> TrackpadEvent.SWIPE_RIGHT
+                            distance.y < 0 -> TrackpadEvent.SWIPE_UP
+                            else -> TrackpadEvent.SWIPE_DOWN
+                        }
+                        connection.send(shortcut)
+                        swipeSent = true
+                    }
+                }
+            }
+        } finally {
+            if (dragging) onDragChange(false)
+        }
+    }
+}
