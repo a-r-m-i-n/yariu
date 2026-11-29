@@ -1,8 +1,8 @@
 # Releasing
 
 A release is `burble-<version>.apk`, signed with Burble's release key (alias `burble`), attached
-to the GitHub release `v<version>` with its SHA-256 in `burble-<version>.apk.sha256`. The in-app
-updater, Obtainium and IzzyOnDroid all depend on two things never changing:
+to the GitHub release `v<version>` with its SHA-256 in `burble-<version>.apk.sha256`. Obtainium
+and IzzyOnDroid depend on two things never changing:
 
 - **The signing certificate.** Android installs an update only when it is signed with the same key
   as the installed app, and IzzyOnDroid pins the certificate. Every release must carry the
@@ -10,8 +10,8 @@ updater, Obtainium and IzzyOnDroid all depend on two things never changing:
   differs. A lost or replaced key means every user uninstalls and starts again.
 - **The asset name.** One `.apk` per release, named `burble-<version>.apk`, on a tag `v<version>`
   (MAJOR.MINOR.PATCH, minor and patch below 100: versionCode is major×10000 + minor×100 + patch, and
-  must grow). The updater takes the release's first `.apk` asset, and Obtainium and IzzyOnDroid
-  match the name. The checksum file ends in `.sha256`, so none of them mistake it for the APK.
+  must grow). Obtainium and IzzyOnDroid match the name. The checksum file ends in `.sha256`, so
+  neither mistakes it for the APK.
 
 The release key and its password are in Tom's Vaultwarden, item "Burble Android release keystore"
 in "Keys - irreplaceable" (one password for the store and the key), and in the repository's

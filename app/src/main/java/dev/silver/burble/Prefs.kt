@@ -42,7 +42,6 @@ data class Settings(
     /** The bubble's side, 40 to 96 dp in steps of 8. */
     val bubbleSize: Int = 64,
     val hideKeyboard: Boolean = true,
-    val checkUpdates: Boolean = true,
     /** BCP-47 tags the user chose; the first is [language], the others go as secondary locales. */
     val languages: List<String> = listOf(language),
     /** Dictate in the keyboard's languages, read at each start, rather than [languages]. */
@@ -79,7 +78,6 @@ object Prefs {
             .putBoolean("onboarded", next.onboarded)
             .remove("bubbleSize")
             .putInt("bubbleSizeDp", next.bubbleSize)
-            .putBoolean("checkUpdates", next.checkUpdates)
             .putBoolean("hideKeyboard", next.hideKeyboard)
             .putString("languages", next.languages.joinToString(","))
             .putBoolean("languagesFromKeyboard", next.languagesFromKeyboard)
@@ -109,7 +107,6 @@ object Prefs {
                 "LARGE" -> 80
                 else -> d.bubbleSize
             },
-            checkUpdates = sp.getBoolean("checkUpdates", d.checkUpdates),
             hideKeyboard = sp.getBoolean("hideKeyboard", d.hideKeyboard),
             languages = sp.getString("languages", null)?.split(',')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
                 ?: listOf(language),

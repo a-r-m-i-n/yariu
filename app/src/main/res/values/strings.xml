@@ -19,7 +19,7 @@
     <string name="overlay_panel_other">Couldn\'t finish. Tap to retry.</string>
     <string name="overlay_panel_unsent">Dictation not sent. Tap to retry.</string>
     <string name="overlay_panel_quota">Dictation limit reached. Try again later.</string>
-    <string name="overlay_panel_rejected">Dictation unavailable. Tap to check for updates.</string>
+    <string name="overlay_panel_rejected">Dictation unavailable.</string>
     <string name="overlay_panel_no_mic">Burble can\'t use the microphone. Tap to allow it.</string>
     <string name="overlay_panel_nothing_heard">Didn\'t hear anything</string>
 
@@ -89,23 +89,6 @@
     <string name="report_keep_apps_hint">The log names the app when text fell back to the clipboard</string>
     <string name="report_copy">Copy</string>
     <string name="report_open">Open GitHub issue</string>
-    <string name="updates_auto_hint">Checks GitHub once a day when you open Burble</string>
-    <string name="version_status">Version %1$s · %2$s</string>
-    <string name="updates_up_to_date">Up to date</string>
-    <string name="updates_new">Update available</string>
-    <string name="updates_updating">Updating</string>
-    <string name="updates_not_checked">Couldn\'t check</string>
-    <string name="updates_checking">Checking…</string>
-    <string name="updates_available">Burble %1$s is available</string>
-    <string name="updates_downloading">Downloading Burble %1$s…</string>
-    <string name="updates_installing">Installing Burble %1$s…</string>
-    <string name="updates_install">Download and install</string>
-    <string name="updates_retry">Try again</string>
-    <string name="updates_failed_network">Couldn\'t reach GitHub.</string>
-    <string name="updates_failed_apk">Invalid update file</string>
-    <string name="updates_failed_signature">Couldn\'t verify this update. It wasn\'t installed.</string>
-    <string name="updates_failed_older">This update isn\'t newer than your installed version.</string>
-    <string name="updates_failed_install">Android didn\'t install the update.</string>
     <string name="use_burble">Use Burble</string>
     <string name="languages_primary">Primary</string>
     <string name="languages_make_primary">Make primary</string>
@@ -114,7 +97,6 @@
     <string name="snooze_typing">Drag the bubble to ✕ to hide it until you tap a text field again.</string>
     <string name="preview_active">In use</string>
     <string name="preview_idle">After 2 seconds</string>
-    <string name="updates_auto">Check for updates automatically</string>
     <string name="status_insert_hint">Turn on Burble in Accessibility settings</string>
     <string name="advanced">Advanced</string>
     <string name="back">Back</string>
@@ -127,7 +109,6 @@
     <string name="report_test_heard">Google answered: %1$s</string>
     <string name="report_test_failed">Google didn\'t answer: %1$s</string>
     <string name="bubble_look">Bubble look</string>
-    <string name="updates_install_short">Install</string>
     <string name="about_disclaimer">Burble is not affiliated with Google. Your dictation audio goes to Google\'s servers, through a service Google has not opened to other apps, and it may stop working at any time.</string>
     <string name="overlay_copied">Copied</string>
 </resources>

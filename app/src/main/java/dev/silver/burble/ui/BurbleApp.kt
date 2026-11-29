@@ -19,12 +19,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.silver.burble.BuildConfig
 import dev.silver.burble.Dictation
 import dev.silver.burble.InsertionService
 import dev.silver.burble.KeyboardLanguages
 import dev.silver.burble.Prefs
 import dev.silver.burble.Report
-import dev.silver.burble.updater.Updater
 
 /** Onboarding until the user finishes it, then home. */
 @Composable
@@ -32,7 +32,6 @@ fun BurbleApp() {
     val context = LocalContext.current
     val settings by Prefs.settings.collectAsStateWithLifecycle()
     val test by TestAudio.state.collectAsStateWithLifecycle()
-    val update by Updater.state.collectAsStateWithLifecycle()
     val connected by InsertionService.connected.collectAsStateWithLifecycle()
     val dictation by Dictation.state.collectAsStateWithLifecycle()
     var access by remember { mutableStateOf(Permissions.read(context)) }
@@ -41,7 +40,6 @@ fun BurbleApp() {
     LifecycleResumeEffect(Unit) {
         access = Permissions.read(context)
         keyboard = KeyboardLanguages.read(context)
-        if (Prefs.settings.value.checkUpdates) Updater.checkIfDue(context)
         onPauseOrDispose {}
     }
     // Android binds the service a moment after the user turns it on, and may stop it any time.
@@ -73,20 +71,16 @@ fun BurbleApp() {
         Home(
             settings = settings,
             access = access,
-            update = update,
             actions = HomeActions(
                 access = actions,
                 update = Prefs::update,
-                checkForUpdate = { Updater.check(context) },
-                installUpdate = { Updater.install(context, it) },
                 openUrl = { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) },
                 reportProblem = {
                     TestAudio.send(context)
-                    val version = Updater.installedVersion(context)
                     val languages = if (settings.languagesFromKeyboard) KeyboardLanguages.read(context) else settings.languages
                     // Reading logcat spawns a process: keep it off the main thread.
                     Thread {
-                        val draft = Report.collect(version, languages)
+                        val draft = Report.collect(BuildConfig.VERSION_NAME, languages)
                         context.mainExecutor.execute { report = draft }
                     }.start()
                 },
@@ -95,7 +89,7 @@ fun BurbleApp() {
                 },
                 closeReport = { report = null },
             ),
-            version = Updater.installedVersion(context),
+            version = BuildConfig.VERSION_NAME,
             keyboard = keyboard,
             report = report,
             test = test,

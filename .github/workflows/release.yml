@@ -1,7 +1,7 @@
 # Release (RELEASING.md). A pushed v* tag lints and builds the release APK, signs it with the
 # key in the repository's BURBLE_* secrets, checks the certificate against docs/install.md, and
 # attaches burble-<version>.apk and its SHA-256 to a DRAFT release. Tom publishes the draft by hand:
-# nothing here ever publishes. The in-app updater and Obtainium install only APKs signed with the
+# nothing here ever publishes. Android installs updates only if the APK is signed with the
 # same key as the installed app, so the key comes from those secrets and nowhere else.
 #
 # Without the secrets a tag push stops in the first job and says so. Run by hand (workflow_dispatch)

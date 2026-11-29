@@ -795,8 +795,8 @@ private val AmbientShadow = Shadow(radius = 6.dp, spread = 2.dp, offset = DpOffs
 /**
  * An error's words beside the bubble, 8 dp from it on the side facing the screen: a separate
  * panel in the bubble's tonal colour, 12 dp corners and padding, 14 sp, wrapped into balanced
- * lines and never cut short. It comes and goes in 120 ms, in place; TalkBack reads it. Errors
- * the app must fix (the microphone, a refusal) open it when tapped.
+ * lines and never cut short. It comes and goes in 120 ms, in place; TalkBack reads it. A missing
+ * microphone permission opens the app when tapped.
  */
 @Composable
 internal fun ErrorPanel(failed: Look.Failed?, towardsStart: Boolean, onOpenApp: () -> Unit) {
@@ -810,7 +810,7 @@ internal fun ErrorPanel(failed: Look.Failed?, towardsStart: Boolean, onOpenApp: 
         if (failed != null) shown.value = failed
         val f = shown.value ?: return@AnimatedVisibility
         val colors = MaterialTheme.colorScheme
-        val opens = f.kind == ErrorKind.NO_MIC || f.kind == ErrorKind.REJECTED
+        val opens = f.kind == ErrorKind.NO_MIC
         val panel = RoundedCornerShape(12.dp)
         val keyShadow = remember { DropShadowPainter(panel, KeyShadow) }
         val ambientShadow = remember { DropShadowPainter(panel, AmbientShadow) }

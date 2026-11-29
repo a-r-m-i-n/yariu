@@ -223,7 +223,7 @@ class Overlay(
         scope?.launch {
             snapshotFlow {
                 val kind = (Dictation.state.value as? Dictation.State.Error)?.kind
-                (kind == Dictation.ErrorKind.NO_MIC || kind == Dictation.ErrorKind.REJECTED) && ui.labelled.value &&
+                kind == Dictation.ErrorKind.NO_MIC && ui.labelled.value &&
                     ui.touch.value != Touch.DRAGGING && !ui.moving.value && !ui.locked.value && !ui.away.value && !ui.closing.value
             }.collect { opens ->
                 setFlag(pillParams, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, !opens)

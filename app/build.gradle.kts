@@ -34,13 +34,9 @@ android {
         // Release builds pass -PversionName from the tag (v1.2.3 gives 1.2.3).
         val version = providers.gradleProperty("versionName").orNull ?: "0.1.0"
         versionName = version
-        // 1.2.3 is 10203: the in-app updater only installs a higher versionCode.
+        // 1.2.3 is 10203: versionCode must increase for Android app updates.
         versionCode = version.substringBefore('-').split('.').map { it.toInt() }
             .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
-        // -PupdatesUrl points the updater at a fake release for tests.
-        val updates = providers.gradleProperty("updatesUrl").orNull
-            ?: "https://api.github.com/repos/T0mSIlver/burble/releases/latest"
-        buildConfigField("String", "UPDATES_URL", "\"$updates\"")
     }
 
     signingConfigs {

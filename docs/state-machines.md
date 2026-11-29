@@ -17,7 +17,6 @@ is in the planning repo's spec/ux.md.
 | The keyboard a dictation holds down | `InsertionService.keyboardHeld` | null (Android shows it), held (with whether it was up and in which window) | `hideKeyboard`, `showKeyboard` |
 | Onboarding | `Step`, `Unlock` | WELCOME, INSERTION, TRY; the restricted-settings unlock REFUSED, ALLOW, TURN_ON | its buttons, and access granted while it shows |
 | Settings pages | `Page` stack (Home) | a stack of pages | push and Back |
-| Updates | `Updater.State` | Idle, Checking, UpToDate, Available, Downloading, Installing, Failed | `Updater` |
 | Test audio | `TestAudio.State` | Idle, Sending, Heard, Failed | `TestAudio.send` |
 
 ## Flags kept on purpose

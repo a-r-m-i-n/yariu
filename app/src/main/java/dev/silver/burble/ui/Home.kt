@@ -63,22 +63,17 @@ import dev.silver.burble.BubbleShow
 import dev.silver.burble.R
 import dev.silver.burble.Report
 import dev.silver.burble.Settings
-import dev.silver.burble.WhenIdle
-import dev.silver.burble.updater.Release
-import dev.silver.burble.updater.Updater
 
 class HomeActions(
     val access: AccessActions,
     val update: ((Settings) -> Settings) -> Unit,
-    val checkForUpdate: () -> Unit,
-    val installUpdate: (Release) -> Unit,
     val openUrl: (String) -> Unit,
     val reportProblem: () -> Unit,
     val copy: (String) -> Unit = {},
     val closeReport: () -> Unit = {},
 ) {
     companion object {
-        val None = HomeActions(AccessActions.None, {}, {}, {}, {}, {})
+        val None = HomeActions(AccessActions.None, {}, {}, {})
     }
 }
 
@@ -100,7 +95,6 @@ private val PagesSaver = listSaver<List<Page>, String>({ it.map(Page::name) }, {
 fun Home(
     settings: Settings,
     access: Access,
-    update: Updater.State,
     actions: HomeActions,
     version: String,
     keyboard: List<String> = emptyList(),
@@ -144,8 +138,6 @@ fun Home(
                 // Until setup is done the switch would switch nothing.
                 if (!access.ready) item("setup") { Box(listItemMotion()) { Setup(access, actions.access) } }
                 else item("switch") { Box(listItemMotion()) { MainSwitch(settings.bubbleOn) { on -> set { it.copy(bubbleOn = on) } } } }
-                // An update shows here too, so it isn't hidden behind About.
-                if (update.hasRelease) item("update") { Box(listItemMotion()) { UpdateCard(update, actions) } }
 
                 item("bubble header") { SectionHeader(stringResource(R.string.section_bubble), listItemMotion()) }
                 item("bubble") {
@@ -193,7 +185,7 @@ fun Home(
                 onDismiss = close(p),
             )
             Page.LOOK -> BubbleLook(settings, set, onBack = close(p))
-            Page.ABOUT -> About(settings, update, version, actions, onLicences = { open(Page.LICENCES) }, onBack = close(p))
+            Page.ABOUT -> About(version, actions, onLicences = { open(Page.LICENCES) }, onBack = close(p))
             Page.LICENCES -> Licences(onOpen = { licence = it; open(Page.LICENCE) }, onBack = close(p))
             Page.LICENCE -> LicenceText(licence, onBack = close(p))
             Page.REPORT -> draft?.let { d ->
@@ -282,15 +274,9 @@ private fun Missing(label: Int?, detail: Int?, action: Int, onClick: () -> Unit)
     }
 }
 
-/**
- * One tap from home: the version with the automatic update check, the update's details while
- * there is one, report a problem, privacy, licences, source and the disclaimer.
- */
 @Composable
-private fun About(settings: Settings, update: Updater.State, version: String, actions: HomeActions, onLicences: () -> Unit, onBack: () -> Unit) {
-    val rows = listOfNotNull(
-        updateSwitch(settings.checkUpdates, update, version, actions),
-        releaseRow(update, actions),
+private fun About(version: String, actions: HomeActions, onLicences: () -> Unit, onBack: () -> Unit) {
+    val rows = listOf(
         linkRow(Icons.Outlined.BugReport, stringResource(R.string.report_problem), stringResource(R.string.report_problem_hint)) {
             actions.reportProblem()
         },
@@ -303,7 +289,14 @@ private fun About(settings: Settings, update: Updater.State, version: String, ac
         },
     )
     SubScreen(stringResource(R.string.section_about), onBack) {
-        item { Spacer(Modifier.size(8.dp)) }
+        item {
+            Text(
+                stringResource(R.string.version, version),
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         item { Group(rows) }
         item {
             Text(
