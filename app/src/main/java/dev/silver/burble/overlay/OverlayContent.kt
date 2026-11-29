@@ -115,6 +115,7 @@ import dev.silver.burble.Output
 import dev.silver.burble.Dictation.ErrorKind
 import dev.silver.burble.Prefs
 import dev.silver.burble.R
+import dev.silver.burble.message
 import dev.silver.burble.ui.theme.LocalWallpaperColors
 import dev.silver.burble.ui.theme.Motion
 import kotlinx.coroutines.delay
@@ -135,7 +136,11 @@ internal fun Dictation.State.look(): Look = when (this) {
     Dictation.State.Idle -> Look.Idle
     Dictation.State.Listening -> Look.Listening
     Dictation.State.Finishing -> Look.Finishing
-    is Dictation.State.Done -> if (output == Output.CLIPBOARD) Look.Copied else Look.Done
+    is Dictation.State.Done -> when (output) {
+        Output.CLIPBOARD -> Look.Copied
+        Output.IN_APP -> Look.Idle
+        else -> Look.Done
+    }
     is Dictation.State.Error -> Look.Failed(kind, canRetry)
 }
 
@@ -207,7 +212,8 @@ internal fun LiveBubble(ui: OverlayUi, onGone: () -> Unit) {
     val inserted = stringResource(R.string.overlay_inserted)
     val copied = stringResource(R.string.overlay_copied)
     LaunchedEffect(look) {
-        if (look::class != last::class) haptic(view, look)
+        val appPlaysHaptic = Dictation.inApp.value && (look == Look.Listening || look == Look.Finishing)
+        if (!appPlaysHaptic && look::class != last::class) haptic(view, look)
         last = look
         ui.labelled.value = look is Look.Failed
         when (look) {
@@ -660,7 +666,7 @@ internal fun BubbleBody(
                 if (retry > 0f) {
                     val failed = look as? Look.Failed
                     Icon(painterResource(R.drawable.bubble_refresh),
-                        failed?.let { stringResource(it.kind.panel()) } ?: stringResource(R.string.overlay_retry),
+                        failed?.let { stringResource(it.kind.message()) } ?: stringResource(R.string.overlay_retry),
                         glyph.graphicsLayer { alpha = retry }, ink)
                 }
             }
@@ -835,7 +841,7 @@ internal fun ErrorPanel(failed: Look.Failed?, towardsStart: Boolean, onOpenApp: 
                 .padding(12.dp),
         ) {
             Text(
-                stringResource(f.kind.panel()),
+                stringResource(f.kind.message()),
                 color = colors.onSurface,
                 style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading),
                 textAlign = if (towardsStart) TextAlign.End else TextAlign.Start,
@@ -873,17 +879,6 @@ internal fun Look.action() = when (this) {
     Look.Listening -> R.string.overlay_stop
     is Look.Failed -> R.string.overlay_retry
     else -> R.string.overlay_start
-}
-
-/** An error's words in its panel: what happened, then what to do. */
-private fun ErrorKind.panel() = when (this) {
-    ErrorKind.NO_MIC -> R.string.overlay_panel_no_mic
-    ErrorKind.NOTHING_HEARD -> R.string.overlay_panel_nothing_heard
-    ErrorKind.QUOTA -> R.string.overlay_panel_quota
-    ErrorKind.REJECTED -> R.string.overlay_panel_rejected
-    ErrorKind.NETWORK -> R.string.overlay_panel_network
-    ErrorKind.OTHER -> R.string.overlay_panel_other
-    ErrorKind.UNSENT -> R.string.overlay_panel_unsent
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

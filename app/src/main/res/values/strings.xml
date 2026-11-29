@@ -45,6 +45,10 @@
     <string name="open_app_info">Open app info</string>
 
     <!-- Home -->
+    <string name="push_to_talk">Push To Talk</string>
+    <string name="transcript_title">Transcript</string>
+    <string name="transcript_empty">Your transcribed words will appear here.</string>
+    <string name="transcript_copy">Copy to clipboard</string>
     <string name="status_setup">Finish setup</string>
     <string name="status_restricted">Installed from a file? Try once, then in app info open ⋮ More options and Allow restricted settings.</string>
     <string name="shape_cookie">Cookie</string>

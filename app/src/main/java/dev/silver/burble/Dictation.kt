@@ -16,8 +16,8 @@ import java.util.Locale
 import java.util.Properties
 
 /**
- * The one dictation in progress, shared by every trigger (bubble, accessibility button,
- * Quick Settings tile). Triggers call [toggle] or [cancel]; overlays and the tile render [state].
+ * The one dictation in progress, shared by every trigger. Triggers call [toggle] or [cancel];
+ * the app and overlays render [state].
  */
 object Dictation {
 
@@ -26,7 +26,7 @@ object Dictation {
         data object Listening : State
         /** Audio ended; waiting for the server's final text. */
         data object Finishing : State
-        /** [output] says where the text went: the field, or only the clipboard. */
+        /** [output] says where the text went: the field, clipboard or app. */
         data class Done(val text: String, val output: Output) : State
         data class Error(
             val kind: ErrorKind,
@@ -47,6 +47,13 @@ object Dictation {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
 
+    /** The latest transcript stays available even after the overlay acknowledges [State.Done]. */
+    private val _transcript = MutableStateFlow<String?>(null)
+    val transcript: StateFlow<String?> = _transcript.asStateFlow()
+
+    private val _inApp = MutableStateFlow(false)
+    val inApp: StateFlow<Boolean> = _inApp.asStateFlow()
+
     /**
      * The voice against the room ([VoiceLevel]), 0..1, every 32 ms while listening.
      * Drives the wave, which treats anything under 0.5 as silence.
@@ -61,17 +68,27 @@ object Dictation {
     private var app: Context? = null
     @Volatile private var levelOverride: Float? = null
 
-    fun toggle(context: Context) {
+    fun toggle(context: Context, inApp: Boolean = false) {
         when (_state.value) {
             State.Listening -> stop()
             // The session is no longer active while finishing; starting here would run two.
             State.Finishing -> Unit
-            else -> if (!retry()) start(context)
+            else -> if (!retry(inApp)) start(context, inApp = inApp)
+        }
+    }
+
+    /** The release can only stop the session this press started or found listening. */
+    fun holdInApp(context: Context): (() -> Unit)? {
+        if (_state.value != State.Listening) toggle(context, inApp = true)
+        val held = session ?: return null
+        if (_state.value != State.Listening) return null
+        return {
+            if (session === held && _state.value == State.Listening) stop()
         }
     }
 
     /** [mic] replaces the microphone; for the debug build's test hooks, as [DebugAudio] does. */
-    fun start(context: Context, mic: (() -> PcmSource)? = null) {
+    fun start(context: Context, mic: (() -> PcmSource)? = null, inApp: Boolean = false) {
         val app = context.applicationContext
         if (session?.isActive == true) return
         Latency.start("tap")
@@ -83,9 +100,8 @@ object Dictation {
         this.app = app
         // A failed dictation never gets here: a tap retries it.
         session?.cancel()
-        _state.value = State.Listening
         InsertionService.instance?.forgetTapped()
-        target = InsertionService.instance?.captureTarget()
+        target = if (inApp) null else InsertionService.instance?.captureTarget()
         Log.d(TAG, "started; start field in ${target?.packageName ?: "none"}")
         levelOverride = null
         debug = app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -100,6 +116,7 @@ object Dictation {
         )
         val dir = File(pendingDir(app), System.currentTimeMillis().toString())
         saveRequest(dir, request)
+        if (inApp) rememberInApp(dir)
         lateinit var s: DictationSession
         s = DictationSession(
             dir = dir,
@@ -122,6 +139,8 @@ object Dictation {
             newMic = mic ?: DebugAudio.mic(app) ?: { Microphone() },
         )
         session = s
+        _inApp.value = inApp
+        _state.value = State.Listening
         MicService.start(app)
         s.start()
     }
@@ -140,10 +159,15 @@ object Dictation {
      * Sends the kept audio of a failed dictation again; the bubble calls it when tapped in the
      * error state. False when there is nothing to send.
      */
-    fun retry(): Boolean {
+    fun retry(inApp: Boolean = false): Boolean {
         val st = _state.value as? State.Error ?: return false
         val s = session ?: return false
         if (!st.canRetry || !s.retry()) return false
+        if (inApp && !_inApp.value) {
+            rememberInApp(s.dir)
+            _inApp.value = true
+            target = null
+        }
         InsertionService.instance?.forgetTapped()
         _state.value = State.Finishing
         return true
@@ -156,6 +180,7 @@ object Dictation {
         target = null
         _level.value = 0f
         _state.value = State.Idle
+        _inApp.value = false
         app?.let(::recover)
     }
 
@@ -182,6 +207,7 @@ object Dictation {
             s = found
             session = s
             target = null
+            _inApp.value = File(dir, IN_APP).isFile
             Log.i(TAG, "recovered an unsent dictation")
             _state.value = State.Error(ErrorKind.UNSENT, canRetry = true)
             return
@@ -194,7 +220,10 @@ object Dictation {
      */
     fun acknowledge() {
         val st = _state.value
-        if (st is State.Done || (st is State.Error && !st.canRetry)) _state.value = State.Idle
+        if (st is State.Done || (st is State.Error && !st.canRetry)) {
+            _state.value = State.Idle
+            _inApp.value = false
+        }
     }
 
     private fun dropSession() {
@@ -223,6 +252,7 @@ object Dictation {
     internal fun fakeListening() {
         session?.cancel()
         session = null
+        _inApp.value = false
         _state.value = State.Listening
     }
 
@@ -258,10 +288,13 @@ object Dictation {
             // The audio goes once the words are in a field or on the clipboard. Cancelled or
             // replaced while the field is read back, the dictation delivers nothing more.
             val current = { _state.value != State.Idle && from === session }
-            deliver(context, text, into, current) { done ->
+            val complete: (State.Done) -> Unit = { done ->
                 dropSession()
+                _transcript.value = done.text
                 _state.value = done
             }
+            if (_inApp.value) complete(State.Done(text, Output.IN_APP))
+            else deliver(context, text, into, current, complete)
             return
         }
         val next = r.fold(
@@ -286,7 +319,7 @@ object Dictation {
      * Once [current] is false, nothing more happens: no read, no copy, no [done].
      */
     private fun deliver(context: Context, text: String, into: InsertionService.Target?, current: () -> Boolean,
-                        done: (State) -> Unit) {
+                         done: (State.Done) -> Unit) {
         val service = InsertionService.instance
         val tapped = service?.tappedTarget()
         if (service == null) {
@@ -330,7 +363,7 @@ object Dictation {
         main.postDelayed({ confirm(service, ins, step + 1, current, then) }, CHECK_MS[step])
     }
 
-    private fun toClipboard(context: Context, text: String): State {
+    private fun toClipboard(context: Context, text: String): State.Done {
         copy(context, text)
         Latency.mark("copied")
         Log.d(TAG, "delivered: clipboard")
@@ -355,6 +388,12 @@ object Dictation {
     /** Each dictation's audio and request, in a folder named for its start time. */
     private fun pendingDir(context: Context) = File(context.noBackupFilesDir, "pending")
 
+    /** Preserve the destination if this audio has to be recovered after a process stop. */
+    private fun rememberInApp(dir: File) {
+        runCatching { File(dir, IN_APP).createNewFile() }
+            .onFailure { Log.w(TAG, "couldn't save the dictation destination", it) }
+    }
+
     /** What [recover] needs to send the audio again as it was first sent. */
     private fun saveRequest(dir: File, r: S3Request) {
         dir.mkdirs()
@@ -378,10 +417,22 @@ object Dictation {
     }
 
     private const val REQUEST = "request.properties"
+    private const val IN_APP = "in-app"
     /**
      * The waits between reads of a field after an insertion: 0.7 s in all. An EditText shows
      * the words at the first read; a Compose field a frame or more later.
      */
     private val CHECK_MS = longArrayOf(100, 150, 200, 250)
     private const val TAG = "Dictation"
+}
+
+/** An error's message: what happened, then what to do. */
+internal fun Dictation.ErrorKind.message() = when (this) {
+    Dictation.ErrorKind.NO_MIC -> R.string.overlay_panel_no_mic
+    Dictation.ErrorKind.NOTHING_HEARD -> R.string.overlay_panel_nothing_heard
+    Dictation.ErrorKind.QUOTA -> R.string.overlay_panel_quota
+    Dictation.ErrorKind.REJECTED -> R.string.overlay_panel_rejected
+    Dictation.ErrorKind.NETWORK -> R.string.overlay_panel_network
+    Dictation.ErrorKind.OTHER -> R.string.overlay_panel_other
+    Dictation.ErrorKind.UNSENT -> R.string.overlay_panel_unsent
 }

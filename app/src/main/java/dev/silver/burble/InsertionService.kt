@@ -72,12 +72,14 @@ class InsertionService : AccessibilityService() {
             Prefs.settings.map { it.bubbleOn }.distinctUntilChanged().collect { on ->
                 // Switched off mid-dictation: the words so far still land. Text waiting for a
                 // field stays on the clipboard, and the keyboard comes back.
-                if (!on && Dictation.state.value == Dictation.State.Listening) Dictation.stop()
+                if (!on && !Dictation.inApp.value && Dictation.state.value == Dictation.State.Listening) Dictation.stop()
             }
         }
-        // The bubble stays until a dictation ends, so the microphone never runs without it.
+        // Keep the bubble for its own dictations until they end. The app has its own controls.
         scope.launch {
-            combine(Prefs.settings.map { it.bubbleOn }, Dictation.state.map { it.recording }) { on, recording -> on || recording }
+            combine(Prefs.settings.map { it.bubbleOn }, Dictation.state, Dictation.inApp) { on, state, inApp ->
+                on || (state.recording && !inApp)
+            }
                 .distinctUntilChanged().collect(::setOverlay)
         }
         scope.launch { Dictation.state.collect(::followDictation) }
@@ -100,7 +102,7 @@ class InsertionService : AccessibilityService() {
 
     /** The bubble is going: end the recording there, and deliver what it heard. */
     private fun stopListening() {
-        if (Dictation.state.value == Dictation.State.Listening) Dictation.stop()
+        if (!Dictation.inApp.value && Dictation.state.value == Dictation.State.Listening) Dictation.stop()
     }
 
     override fun onDestroy() {
@@ -410,7 +412,7 @@ class InsertionService : AccessibilityService() {
     // Hidden while listening and finishing only: back the moment the words land, or go to the
     // clipboard, or fail.
     private fun followDictation(state: Dictation.State) {
-        if (state.recording) {
+        if (state.recording && !Dictation.inApp.value) {
             if (Prefs.settings.value.hideKeyboard) hideKeyboard()
         } else {
             showKeyboard()

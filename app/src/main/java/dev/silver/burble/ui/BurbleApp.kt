@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,10 +18,13 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.silver.burble.BuildConfig
 import dev.silver.burble.Dictation
+import dev.silver.burble.Haptic
+import dev.silver.burble.Haptics
 import dev.silver.burble.InsertionService
 import dev.silver.burble.KeyboardLanguages
 import dev.silver.burble.Prefs
@@ -34,6 +38,7 @@ fun BurbleApp() {
     val test by TestAudio.state.collectAsStateWithLifecycle()
     val connected by InsertionService.connected.collectAsStateWithLifecycle()
     val dictation by Dictation.state.collectAsStateWithLifecycle()
+    val transcript by Dictation.transcript.collectAsStateWithLifecycle()
     var access by remember { mutableStateOf(Permissions.read(context)) }
     // The keyboard's languages may have changed while the app was away.
     var keyboard by remember { mutableStateOf(KeyboardLanguages.read(context)) }
@@ -62,12 +67,35 @@ fun BurbleApp() {
         openBattery = { open(Permissions.batterySettings(context)) },
     )
 
+    fun canUseDictation(): Boolean {
+        val state = Dictation.state.value
+        if (state == Dictation.State.Finishing) return false
+        if (state == Dictation.State.Listening || (state as? Dictation.State.Error)?.canRetry == true) return true
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true
+        actions.requestMicrophone()
+        return false
+    }
+
     // A report restored after the process was stopped asks Google again: the test's result
     // doesn't outlive the process the way the draft does.
     if (report != null) LaunchedEffect(Unit) { if (TestAudio.state.value == TestAudio.State.Idle) TestAudio.send(context) }
     if (!settings.onboarded) {
         Onboarding(access, actions, dictation, onDone = { Prefs.update { it.copy(onboarded = true, bubbleOn = true) } })
     } else {
+        val view = LocalView.current
+        LaunchedEffect(view) {
+            fun isListeningInApp(state: Dictation.State) =
+                state == Dictation.State.Listening && Dictation.inApp.value
+
+            var wasListening = isListeningInApp(Dictation.state.value)
+            Dictation.state.collect { state ->
+                val listening = isListeningInApp(state)
+                if (listening != wasListening) {
+                    Haptics.play(view, if (listening) Haptic.START else Haptic.STOP)
+                }
+                wasListening = listening
+            }
+        }
         Home(
             settings = settings,
             access = access,
@@ -88,11 +116,16 @@ fun BurbleApp() {
                     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("report", body))
                 },
                 closeReport = { report = null },
+                toggleDictation = { if (canUseDictation()) Dictation.toggle(context, inApp = true) },
+                holdDictation = { if (canUseDictation()) Dictation.holdInApp(context) else null },
+                copyTranscript = { Dictation.copy(context, it) },
             ),
             version = BuildConfig.VERSION_NAME,
             keyboard = keyboard,
             report = report,
             test = test,
+            dictation = dictation,
+            transcript = transcript,
         )
     }
 }

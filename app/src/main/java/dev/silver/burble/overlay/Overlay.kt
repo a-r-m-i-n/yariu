@@ -510,7 +510,7 @@ class Overlay(
         val s = scope ?: return
         if (f.phase != Flight.Phase.OUT || (st !is Dictation.State.Done && st != Dictation.State.Idle)) return
         f.phase = Flight.Phase.BACK
-        if (st is Dictation.State.Done && st.output == Output.CLIPBOARD) return goHome()
+        if (st is Dictation.State.Done && st.output != Output.INSERT) return goHome()
         flying?.cancel()
         flying = s.launch {
             // Out of the flight's window, should the words land before it reached the spot.

@@ -14,6 +14,8 @@ enum class Output {
     HOLD,
     /** Straight to the clipboard, so Android's own clipboard preview can edit it. */
     CLIPBOARD,
+    /** Shown on Burble's home screen, without copying automatically. */
+    IN_APP,
 }
 
 /** Ways to start and stop dictation. Any combination can be on. */

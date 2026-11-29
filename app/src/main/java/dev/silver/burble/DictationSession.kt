@@ -22,7 +22,7 @@ import java.io.FileOutputStream
  * [onResult] runs on a network or recording thread, again after each [retry].
  */
 class DictationSession(
-    private val dir: File,
+    internal val dir: File,
     private val newRecognizer: (onDone: (Result<String>) -> Unit) -> Recognizer,
     private val onResult: (Result<String>) -> Unit,
     /** The wave's level every 32 ms, 0..1: the voice against the room ([VoiceLevel]). */

@@ -10,7 +10,6 @@ import dev.silver.burble.ui.theme.Motion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -62,6 +60,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.silver.burble.BubbleShow
+import dev.silver.burble.Dictation
 import dev.silver.burble.R
 import dev.silver.burble.Report
 import dev.silver.burble.Settings
@@ -73,6 +72,9 @@ class HomeActions(
     val reportProblem: () -> Unit,
     val copy: (String) -> Unit = {},
     val closeReport: () -> Unit = {},
+    val toggleDictation: () -> Unit = {},
+    val holdDictation: () -> (() -> Unit)? = { null },
+    val copyTranscript: (String) -> Unit = {},
 ) {
     companion object {
         val None = HomeActions(AccessActions.None, {}, {}, {})
@@ -98,7 +100,7 @@ private val PagesSaver = listSaver<List<Page>, String>(
 )
 
 /**
- * Home shows the bubble switch and opens the settings below it. [keyboard] is the keyboard's
+ * Home shows the bubble switch and in-app dictation. [keyboard] is the keyboard's
  * languages, which dictation follows by default. A [report] opens over About until
  * [HomeActions.closeReport]. [pages] opens pages over Home for screenshots.
  */
@@ -113,6 +115,8 @@ fun Home(
     pages: List<Page> = emptyList(),
     report: Report.Draft? = null,
     test: TestAudio.State = TestAudio.State.Idle,
+    dictation: Dictation.State = Dictation.State.Idle,
+    transcript: String? = null,
 ) {
     var stack by rememberSaveable(stateSaver = PagesSaver) { mutableStateOf(listOf(Page.HOME) + pages) }
     var licence by rememberSaveable { mutableIntStateOf(0) }
@@ -144,17 +148,28 @@ fun Home(
                 )
             },
         ) { padding ->
-            LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp),
+            Column(
+                Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
             ) {
-                item {
+                Column(Modifier.weight(1f).padding(bottom = 8.dp)) {
                     MainSwitch(
                         on = settings.bubbleOn,
                         enabled = access.ready,
                         onOpenSettings = { open(Page.BUBBLE_SETTINGS) },
                         onChange = { on -> set { it.copy(bubbleOn = on) } },
                     )
+                    Transcript(
+                        transcript,
+                        actions.copyTranscript,
+                        Modifier.weight(1f, fill = false).padding(top = 24.dp),
+                    )
                 }
+                PushToTalk(
+                    dictation = dictation,
+                    onToggle = actions.toggleDictation,
+                    onHold = actions.holdDictation,
+                    modifier = Modifier.padding(bottom = 16.dp),
+                )
             }
         }
     }
