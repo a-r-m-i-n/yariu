@@ -10,6 +10,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +88,12 @@ fun BurbleApp() {
         Onboarding(access, actions, dictation, onDone = { Prefs.update { it.copy(onboarded = true, bubbleOn = true) } })
     } else {
         val view = LocalView.current
+        if (settings.keepScreenOn) {
+            DisposableEffect(view) {
+                view.keepScreenOn = true
+                onDispose { view.keepScreenOn = false }
+            }
+        }
         LaunchedEffect(view) {
             fun isListeningInApp(state: Dictation.State) =
                 state == Dictation.State.Listening && Dictation.inApp.value

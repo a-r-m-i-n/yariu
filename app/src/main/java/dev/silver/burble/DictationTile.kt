@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * Quick Settings tile for "Use Burble", the same switch as the one on home. The bubble lives in
+ * Quick Settings tile for "Use Burble", the same switch as the one in the app's Settings. The bubble lives in
  * [InsertionService], so without it the tile opens the app to set it up. While a dictation
  * records, the tile says so; switching off there ends the recording and delivers its words.
  */

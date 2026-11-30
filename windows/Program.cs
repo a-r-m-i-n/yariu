@@ -119,10 +119,10 @@ internal static class Program
             {
                 string status = port == 0 ? "Asking Windows for a free TCP port…" : $"Opening TCP port {port}…";
                 await window.InvokeAsync(() => window.SetStatus(status), startup);
-                var candidate = Receiver.Create(pairing, identity, port, (mode, text, stillPaired, canceled) => window.InvokeAsync(() =>
+                var candidate = Receiver.Create(pairing, identity, port, (mode, text, undo, stillPaired, canceled) => window.InvokeAsync(() =>
                 {
                     canceled.ThrowIfCancellationRequested();
-                    return stillPaired() ? TextInput.Insert(mode, text) : 403;
+                    return stillPaired() ? TextInput.Insert(mode, text, undo) : 403;
                 }, canceled));
                 try
                 {

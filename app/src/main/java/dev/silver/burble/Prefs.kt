@@ -36,6 +36,9 @@ enum class BubbleShow {
     TYPING,
 }
 
+internal const val DEFAULT_WINDOWS_UNDO_SECONDS = 8
+internal val WINDOWS_UNDO_SECONDS = 1..30
+
 data class Settings(
     val output: Output = Output.INSERT,
     val triggers: Set<Trigger> = setOf(Trigger.BUBBLE),
@@ -50,13 +53,15 @@ data class Settings(
     val languages: List<String> = listOf(language),
     /** Dictate in the keyboard's languages, read at each start, rather than [languages]. */
     val languagesFromKeyboard: Boolean = true,
-    /** "Use Burble": the main switch on home and the Quick Settings tile. Off, the bubble is gone. */
+    /** "Use Burble": the switch in Settings and the Quick Settings tile. Off, the bubble is gone. */
     val bubbleOn: Boolean = true,
     val bubbleShow: BubbleShow = BubbleShow.ALWAYS,
     /** The bubble's opacity in Idle, 20 to 100 %; every other state is opaque. */
     val idleOpacity: Int = 100,
     val whenIdle: WhenIdle = WhenIdle.SHRINK,
     val syncTranscript: Boolean = false,
+    val keepScreenOn: Boolean = false,
+    val windowsUndoSeconds: Int = DEFAULT_WINDOWS_UNDO_SECONDS,
 )
 
 /** App settings in SharedPreferences, mirrored in a StateFlow every screen and service reads. */
@@ -91,6 +96,8 @@ object Prefs {
             .putInt("idleOpacity", next.idleOpacity)
             .putString("whenIdle", next.whenIdle.name)
             .putBoolean("syncTranscript", next.syncTranscript)
+            .putBoolean("keepScreenOn", next.keepScreenOn)
+            .putInt("windowsUndoSeconds", next.windowsUndoSeconds)
             .apply()
         _settings.value = next
     }
@@ -128,6 +135,8 @@ object Prefs {
             idleOpacity = sp.getInt("idleOpacity", d.idleOpacity),
             whenIdle = enumOr(sp.getString("whenIdle", null), d.whenIdle),
             syncTranscript = sp.getBoolean("syncTranscript", d.syncTranscript),
+            keepScreenOn = sp.getBoolean("keepScreenOn", d.keepScreenOn),
+            windowsUndoSeconds = sp.getInt("windowsUndoSeconds", d.windowsUndoSeconds).coerceIn(WINDOWS_UNDO_SECONDS),
         )
     }
 

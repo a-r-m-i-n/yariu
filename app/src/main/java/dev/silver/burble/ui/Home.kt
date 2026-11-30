@@ -1,5 +1,6 @@
 package dev.silver.burble.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.togetherWith
@@ -25,10 +26,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PrivacyTip
+import androidx.compose.material.icons.outlined.Settings as SettingsIcon
+import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,14 +41,17 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,7 +64,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -70,6 +78,7 @@ import dev.silver.burble.Dictation
 import dev.silver.burble.R
 import dev.silver.burble.Report
 import dev.silver.burble.Settings
+import dev.silver.burble.WINDOWS_UNDO_SECONDS
 import dev.silver.burble.WindowsSync
 import dev.silver.burble.recording
 
@@ -113,7 +122,7 @@ private val PagesSaver = listSaver<List<Page>, String>(
 )
 
 /**
- * Home shows the bubble switch and in-app dictation. [keyboard] is the keyboard's
+ * Home shows transcript sync and in-app dictation. [keyboard] is the keyboard's
  * languages, which dictation follows by default. A [report] opens over About until
  * [HomeActions.closeReport]. [pages] opens pages over Home for screenshots.
  */
@@ -152,15 +161,45 @@ fun Home(
     // A page's own back arrow, ignored while it slides away under another tap.
     val close = { p: Page -> { if (stack.last() == p) back() } }
     val set = actions.update
+    val context = LocalContext.current
+    var screenToast by remember { mutableStateOf<Toast?>(null) }
+    val setKeepScreenOn = { on: Boolean ->
+        set { it.copy(keepScreenOn = on) }
+        val message = if (on) R.string.keep_screen_on_enabled else R.string.keep_screen_on_disabled
+        screenToast?.cancel()
+        screenToast = Toast.makeText(context, message, Toast.LENGTH_SHORT).also { it.show() }
+    }
     @Composable fun HomeMain() {
-        val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+        val colors = MaterialTheme.colorScheme
         Scaffold(
-            modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
             topBar = {
-                LargeFlexibleTopAppBar(
-                    title = { Text(stringResource(R.string.app_name)) },
-                    scrollBehavior = scroll,
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                TopAppBar(
+                    title = { Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge) },
+                    actions = {
+                        FilledTonalIconToggleButton(
+                            checked = settings.keepScreenOn,
+                            onCheckedChange = setKeepScreenOn,
+                            colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
+                                containerColor = Color.Transparent,
+                                contentColor = colors.onSurfaceVariant,
+                                checkedContainerColor = colors.primary,
+                                checkedContentColor = colors.onPrimary,
+                            ),
+                        ) {
+                            Icon(
+                                Icons.Outlined.StayCurrentPortrait,
+                                contentDescription = stringResource(R.string.keep_screen_on),
+                            )
+                        }
+                        IconButton(onClick = { open(Page.BUBBLE_SETTINGS) }) {
+                            Icon(
+                                Icons.Outlined.SettingsIcon,
+                                contentDescription = stringResource(R.string.settings),
+                                modifier = Modifier.size(32.dp),
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.surface),
                 )
             },
         ) { padding ->
@@ -172,14 +211,6 @@ fun Home(
                 Column(if (scrollPage) Modifier.verticalScroll(rememberScrollState()) else Modifier.fillMaxHeight()) {
                     val spaceAboveMic = if (scrollPage) Modifier else Modifier.weight(1f)
                     Column(spaceAboveMic.fillMaxWidth().padding(bottom = 8.dp)) {
-                        MainSwitch(
-                            label = R.string.use_burble,
-                            settingsLabel = R.string.bubble_settings,
-                            on = settings.bubbleOn,
-                            enabled = access.ready,
-                            onOpenSettings = { open(Page.BUBBLE_SETTINGS) },
-                            onChange = { on -> set { it.copy(bubbleOn = on) } },
-                        )
                         MainSwitch(
                             label = R.string.sync_transcript,
                             settingsLabel = R.string.sync_settings,
@@ -221,7 +252,7 @@ fun Home(
     PageStack(stack, onBack = back, Modifier.fillMaxSize()) { p ->
         when (p) {
             Page.HOME -> HomeMain()
-            Page.BUBBLE_SETTINGS -> BubbleSettings(settings, access, actions, version, open, onBack = close(p))
+            Page.BUBBLE_SETTINGS -> AppSettings(settings, access, actions, version, open, setKeepScreenOn, onBack = close(p))
             Page.SYNC -> SyncSettings(pairedPc, onBack = close(p))
             Page.TRACKPAD -> WindowsTrackpad(
                 active = stack.last() == p && settings.syncTranscript,
@@ -295,19 +326,41 @@ private fun MainSwitch(
 }
 
 @Composable
-private fun BubbleSettings(
+private fun AppSettings(
     settings: Settings,
     access: Access,
     actions: HomeActions,
     version: String,
     open: (Page) -> Unit,
+    onKeepScreenOnChange: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
-    SubScreen(stringResource(R.string.bubble_settings), onBack) {
+    SubScreen(stringResource(R.string.settings), onBack) {
+        item("keep screen on") {
+            GroupRow(
+                row = switchRow(
+                    icon = Icons.Outlined.StayCurrentPortrait,
+                    title = stringResource(R.string.keep_screen_on),
+                    hint = stringResource(R.string.keep_screen_on_hint),
+                    checked = settings.keepScreenOn,
+                    onChange = onKeepScreenOnChange,
+                ),
+                index = 0,
+                count = 1,
+                modifier = listItemMotion(),
+            )
+        }
         if (!access.ready) item("setup") { Box(listItemMotion()) { Setup(access, actions.access) } }
         item("bubble header") { SectionHeader(stringResource(R.string.section_bubble), listItemMotion()) }
         item("bubble") {
             Group(listOf(
+                switchRow(
+                    icon = Icons.Outlined.ChatBubbleOutline,
+                    title = stringResource(R.string.use_burble),
+                    hint = null,
+                    checked = settings.bubbleOn,
+                    enabled = access.ready,
+                ) { on -> actions.update { it.copy(bubbleOn = on) } },
                 contentRow(null, stringResource(R.string.bubble_when)) {
                     Choices(listOf(BubbleShow.ALWAYS to R.string.bubble_when_always, BubbleShow.TYPING to R.string.bubble_when_typing),
                         settings.bubbleShow) { show -> actions.update { it.copy(bubbleShow = show) } }
@@ -329,6 +382,23 @@ private fun BubbleSettings(
                 },
                 lookRow(settings) { open(Page.LOOK) },
             ))
+        }
+        item("windows header") { SectionHeader(stringResource(R.string.section_sync_transcript), listItemMotion()) }
+        item("windows undo") {
+            GroupRow(
+                row = contentRow(null, stringResource(R.string.sync_undo_duration)) {
+                    Stepped(
+                        value = settings.windowsUndoSeconds,
+                        range = WINDOWS_UNDO_SECONDS,
+                        step = 1,
+                        label = stringResource(R.string.sync_undo_seconds, settings.windowsUndoSeconds),
+                        onChange = { seconds -> actions.update { it.copy(windowsUndoSeconds = seconds) } },
+                    )
+                },
+                index = 0,
+                count = 1,
+                modifier = listItemMotion(),
+            )
         }
         item("gap") { Spacer(Modifier.size(24.dp)) }
         item("pages") {

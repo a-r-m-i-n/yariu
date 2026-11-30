@@ -9,6 +9,7 @@ internal static class TextInput
     private const uint ExtendedKey = 0x0001;
     private const uint Unicode = 0x0004;
     private const uint KeyUp = 0x0002;
+    private const ushort BackspaceKey = 0x08;
     private const ushort ReturnKey = 0x0D;
     private const ushort ControlKey = 0x11;
     private const ushort ShiftKey = 0x10;
@@ -25,12 +26,14 @@ internal static class TextInput
     private const int StyleIndex = -16; // GWL_STYLE
     private const int ReadOnly = 0x0800; // ES_READONLY
     private static readonly int[] Modifiers = [0x10, 0x11, 0x12, 0x5B, 0x5C]; // Shift, Ctrl, Alt, Win
+    private sealed record PendingUndo(UndoOffer Offer, nint Foreground, nint Focus, long ExpiresAt);
+    private static PendingUndo? pendingUndo;
 
     private static readonly Dictionary<string, (ushort Key, ushort[] Modifiers)> Shortcuts = new(StringComparer.Ordinal)
     {
         ["tab"] = (TabKey, []),
         ["space"] = (0x20, []),
-        ["backspace"] = (0x08, []),
+        ["backspace"] = (BackspaceKey, []),
         ["escape"] = (0x1B, []),
         ["windows"] = (WindowsKey, []),
         ["left"] = (LeftKey, []),
@@ -74,8 +77,11 @@ internal static class TextInput
             },
         };
 
-    public static int Insert(InputMode mode, string value)
+    public static int Insert(InputMode mode, string value, UndoOffer? undo = null)
     {
+        if (mode == InputMode.Undo) return Undo(Guid.Parse(value));
+        Interlocked.Exchange(ref pendingUndo, null);
+
         // Explicit key presses also target the desktop, task switcher, and menus.
         if (mode != InputMode.Transcript)
         {
@@ -117,7 +123,8 @@ internal static class TextInput
             if (!CanInput(foreground, focus) || (GetWindowLong(focus, StyleIndex) & ReadOnly) != 0) return 409;
             string replacement = editorClass == "Edit" ? text.ReplaceLineEndings("\r\n") : text;
             // wParam = TRUE makes the replacement undoable. A successful message can return zero.
-            return SendMessageTimeout(focus, ReplaceSelection, 1, replacement, 0x0002, 1000, out _) != 0 ? 204 : 423;
+            int result = SendMessageTimeout(focus, ReplaceSelection, 1, replacement, 0x0002, 1000, out _) != 0 ? 204 : 423;
+            return Finish(result);
         }
 
         // In the simulated-key path a tab can move focus instead of inserting text.
@@ -131,6 +138,34 @@ internal static class TextInput
             inputs[2 * i + 1] = Key(text[i], Unicode | KeyUp);
         }
         if (!CanInput(foreground, focus)) return 409;
+        return Finish(Send(inputs));
+
+        int Finish(int status)
+        {
+            if (status == 204 && undo is not null)
+            {
+                long expiresAt = Environment.TickCount64 + undo.Seconds * 1000L;
+                Interlocked.Exchange(ref pendingUndo, new PendingUndo(undo, foreground, focus, expiresAt));
+            }
+            return status;
+        }
+    }
+
+    private static int Undo(Guid id)
+    {
+        PendingUndo? pending = Volatile.Read(ref pendingUndo);
+        if (pending is null || pending.Offer.Id != id ||
+            !ReferenceEquals(Interlocked.CompareExchange(ref pendingUndo, null, pending), pending))
+            return 410;
+
+        var inputs = new Input[pending.Offer.Count * 2];
+        for (int i = 0; i < inputs.Length; i += 2)
+        {
+            inputs[i] = VirtualKey(BackspaceKey);
+            inputs[i + 1] = VirtualKey(BackspaceKey, KeyUp);
+        }
+        if (Environment.TickCount64 >= pending.ExpiresAt || !CanInput(pending.Foreground, pending.Focus))
+            return 410;
         return Send(inputs);
     }
 

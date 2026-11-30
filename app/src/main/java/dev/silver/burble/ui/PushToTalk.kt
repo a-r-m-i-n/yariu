@@ -8,9 +8,11 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mouse
@@ -178,6 +181,9 @@ internal fun PushToTalk(
     var enterBoundary by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
     var releaseAction by remember { mutableStateOf(ReleaseAction.FINISH) }
     val level by Dictation.level.collectAsStateWithLifecycle()
+    val windowsUndo by Dictation.windowsUndo.collectAsStateWithLifecycle()
+    val undo = windowsUndo.takeIf { syncEnabled && !listening && !finishing && !manualWindowsInputSending }
+    var confirmUndo by remember(undo) { mutableStateOf(false) }
     val ringLevel by animateFloatAsState(
         targetValue = if (listening) ((level - 0.5f) * 2f).coerceIn(0f, 1f) else 0f,
         animationSpec = tween(80),
@@ -185,7 +191,13 @@ internal fun PushToTalk(
     )
     val colors = MaterialTheme.colorScheme
     val micSize = 132.dp
-    val sideButtonSize = Modifier.widthIn(max = 96.dp).aspectRatio(1f)
+    val controlRowHeight = micSize + 28.dp
+    val sideButtonMaxSize = 96.dp
+    val sideButtonSize = Modifier.widthIn(max = sideButtonMaxSize).aspectRatio(1f)
+    val undoSize = 48.dp
+    val undoGap = 8.dp
+    // Reserve room above the controls so the Enter and microphone buttons keep their alignment.
+    val undoOverhang = if (syncEnabled) undoSize + undoGap - (controlRowHeight - sideButtonMaxSize) / 2 else 0.dp
 
     Column(
         modifier.fillMaxWidth(),
@@ -201,7 +213,7 @@ internal fun PushToTalk(
             )
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(1f).padding(top = undoOverhang), contentAlignment = Alignment.Center) {
                 if (listening) {
                     FilledTonalIconButton(
                         onClick = onDiscard,
@@ -230,7 +242,10 @@ internal fun PushToTalk(
                             icon = Icons.Filled.Mouse,
                             label = stringResource(R.string.trackpad_title),
                             enabled = !finishing && !manualWindowsInputSending,
-                            onClick = onOpenTrackpad,
+                            onClick = {
+                                Dictation.clearWindowsUndo()
+                                onOpenTrackpad()
+                            },
                             modifier = Modifier.size(64.dp),
                             iconModifier = Modifier.size(32.dp),
                         )
@@ -238,7 +253,7 @@ internal fun PushToTalk(
                 }
             }
             Box(
-                Modifier.size(micSize + 28.dp).onGloballyPositioned {
+                Modifier.padding(top = undoOverhang).size(controlRowHeight).onGloballyPositioned {
                     discardBoundary = it.positionInRoot().x
                     enterBoundary = discardBoundary + it.size.width
                 }.drawBehind {
@@ -330,16 +345,62 @@ internal fun PushToTalk(
                     }
                 }
             }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                if (syncEnabled) {
-                    WindowsEnterButton(
-                        !finishing && !manualWindowsInputSending, onWindowsKey,
-                        modifier = sideButtonSize,
-                        onFinishRecording = onFinishWithEnter.takeIf { listening },
-                    )
+            if (syncEnabled) {
+                BoxWithConstraints(
+                    Modifier.weight(1f).align(Alignment.Top),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    val enterSize = maxWidth.coerceAtMost(sideButtonMaxSize)
+                    val enterTop = undoOverhang + (controlRowHeight - enterSize) / 2
+                    Column(
+                        modifier = Modifier.padding(top = enterTop - undoSize - undoGap),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(undoGap),
+                    ) {
+                        if (undo != null) {
+                            FilledTonalIconButton(
+                                onClick = { confirmUndo = true },
+                                modifier = Modifier.size(undoSize),
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Undo,
+                                    contentDescription = stringResource(R.string.sync_undo_title),
+                                )
+                            }
+                        } else {
+                            Spacer(Modifier.size(undoSize))
+                        }
+                        WindowsEnterButton(
+                            !finishing && !manualWindowsInputSending, onWindowsKey,
+                            modifier = sideButtonSize,
+                            onFinishRecording = onFinishWithEnter.takeIf { listening },
+                        )
+                    }
                 }
+            } else {
+                Spacer(Modifier.weight(1f))
             }
         }
         Text(actionText, style = MaterialTheme.typography.titleMedium)
+    }
+    if (confirmUndo && undo != null) {
+        AlertDialog(
+            onDismissRequest = { confirmUndo = false },
+            title = { Text(stringResource(R.string.sync_undo_title)) },
+            text = { Text(stringResource(R.string.sync_undo_warning, undo.count)) },
+            dismissButton = {
+                TextButton(onClick = { confirmUndo = false }) {
+                    Text(stringResource(R.string.mic_cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmUndo = false
+                    Dictation.undoWindowsTranscript(undo)
+                }) {
+                    Text(stringResource(R.string.sync_undo_confirm))
+                }
+            },
+        )
     }
 }

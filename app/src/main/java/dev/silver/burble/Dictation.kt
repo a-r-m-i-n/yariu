@@ -7,6 +7,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +53,7 @@ object Dictation {
         WINDOWS_BLUETOOTH_PERMISSION, WINDOWS_BLUETOOTH_OFF, WINDOWS_BLUETOOTH_OFFLINE,
         WINDOWS_NO_TARGET, WINDOWS_TOO_LONG, WINDOWS_UNSUPPORTED_TEXT, WINDOWS_INPUT_FAILED, WINDOWS_FAILED,
         WINDOWS_INVALID_QR, WINDOWS_UPDATE_REQUIRED, WINDOWS_CLIPBOARD_BUSY, WINDOWS_FOLLOWUP_ENTER_FAILED,
+        WINDOWS_UNDO_UNAVAILABLE, WINDOWS_UNDO_FAILED,
     }
 
     enum class ReleaseAction { FINISH, DISCARD, FINISH_WITH_ENTER }
@@ -67,6 +69,9 @@ object Dictation {
     val syncError = _syncError.asStateFlow()
     private val _manualWindowsInputSending = MutableStateFlow(false)
     val manualWindowsInputSending = _manualWindowsInputSending.asStateFlow()
+    private val _windowsUndo = MutableStateFlow<WindowsSync.UndoOffer?>(null)
+    internal val windowsUndo = _windowsUndo.asStateFlow()
+    private val expireWindowsUndo = Runnable { _windowsUndo.value = null }
     private val syncScope = CoroutineScope(Dispatchers.Main)
     private var sendingToWindows: Job? = null
     private val pendingWindowsKeys = ArrayDeque<WindowsSync.KeyStroke>()
@@ -77,6 +82,7 @@ object Dictation {
 
     /** Turning sync off or forgetting the PC cancels current and queued input. */
     fun stopWindowsDelivery() {
+        clearWindowsUndo()
         enterAfterTranscript = null
         val sending = sendingToWindows ?: return
         sendingToWindows = null
@@ -93,6 +99,7 @@ object Dictation {
 
     fun pressWindowsKey(key: WindowsSync.KeyStroke) {
         if (!Prefs.settings.value.syncTranscript) return
+        clearWindowsUndo()
         if (pendingWindowsKeys.isNotEmpty()) {
             // A held Backspace can repeat faster than the PC responds.
             if (pendingWindowsKeys.size < MAX_PENDING_WINDOWS_KEYS) pendingWindowsKeys.addLast(key)
@@ -113,14 +120,36 @@ object Dictation {
 
     fun resendTranscript(context: Context, text: String) {
         if (!canSendWindowsInput() || WindowsSync.pairedPc.value == null || text != _transcript.value) return
+        clearWindowsUndo()
         val app = context.applicationContext
         sendManualWindowsInput {
-            val error = WindowsSync.send(text)
-            if (error == null) {
+            val delivery = WindowsSync.send(text)
+            if (delivery.error == null) {
+                offerWindowsUndo(delivery.undo)
                 Toast.makeText(app, R.string.transcript_resent, Toast.LENGTH_SHORT).show()
             }
-            error
+            delivery.error
         }
+    }
+
+    internal fun undoWindowsTranscript(offer: WindowsSync.UndoOffer) {
+        if (_windowsUndo.value !== offer || !Prefs.settings.value.syncTranscript || !canSendWindowsInput()) return
+        clearWindowsUndo()
+        if (SystemClock.elapsedRealtime() >= offer.expiresAt) return
+        sendManualWindowsInput { WindowsSync.undo(offer) }
+    }
+
+    private fun offerWindowsUndo(offer: WindowsSync.UndoOffer?) {
+        if (offer == null || !Prefs.settings.value.syncTranscript) return
+        val remaining = offer.expiresAt - SystemClock.elapsedRealtime()
+        if (remaining <= 0L) return
+        _windowsUndo.value = offer
+        main.postDelayed(expireWindowsUndo, remaining)
+    }
+
+    internal fun clearWindowsUndo() {
+        main.removeCallbacks(expireWindowsUndo)
+        _windowsUndo.value = null
     }
 
     private fun sendManualWindowsInput(send: suspend () -> ErrorKind?) {
@@ -193,6 +222,7 @@ object Dictation {
     fun start(context: Context, mic: (() -> PcmSource)? = null, inApp: Boolean = false) {
         val app = context.applicationContext
         if (sendingToWindows != null || session?.isActive == true) return
+        clearWindowsUndo()
         Latency.start("tap")
         if (app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED) {
@@ -284,6 +314,7 @@ object Dictation {
 
     /** Drops the dictation without delivering anything. */
     fun cancel() {
+        clearWindowsUndo()
         activeHold = null
         enterAfterTranscript = null
         sendingToWindows?.cancel()
@@ -438,17 +469,20 @@ object Dictation {
     }
 
     private fun sendToWindows(context: Context, text: String, sendEnter: Boolean) {
+        clearWindowsUndo()
         // The finished text is already saved on the phone. A delivery failure must not
         // leave audio to be recovered and transcribed a second time.
         dropSession()
         _state.value = State.Finishing
         InsertionService.instance?.showKeyboard()
         sendingToWindows = syncScope.launch {
-            val error = WindowsSync.send(text, thenEnter = sendEnter)
+            val delivery = WindowsSync.send(text, thenEnter = sendEnter)
+            val error = delivery.error
             sendingToWindows = null
             _syncError.value = error
             if (error == null || error == ErrorKind.WINDOWS_FOLLOWUP_ENTER_FAILED) {
                 _state.value = State.Done(text, Output.WINDOWS)
+                offerWindowsUndo(delivery.undo)
             } else {
                 _state.value = State.Error(error)
             }
@@ -600,5 +634,7 @@ internal fun Dictation.ErrorKind.message() = when (this) {
     Dictation.ErrorKind.WINDOWS_INPUT_FAILED -> R.string.sync_input_failed
     Dictation.ErrorKind.WINDOWS_FAILED -> R.string.sync_failed
     Dictation.ErrorKind.WINDOWS_FOLLOWUP_ENTER_FAILED -> R.string.sync_followup_enter_failed
+    Dictation.ErrorKind.WINDOWS_UNDO_UNAVAILABLE -> R.string.sync_undo_unavailable
+    Dictation.ErrorKind.WINDOWS_UNDO_FAILED -> R.string.sync_undo_failed
     Dictation.ErrorKind.WINDOWS_INVALID_QR -> R.string.sync_invalid_qr
 }

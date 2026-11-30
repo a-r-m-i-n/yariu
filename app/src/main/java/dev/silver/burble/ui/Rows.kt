@@ -78,14 +78,22 @@ fun listColors(tintSelected: Boolean = true) = MaterialTheme.colorScheme.let {
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-fun switchRow(icon: ImageVector, title: String, hint: String?, checked: Boolean, onChange: (Boolean) -> Unit): SettingRow = { shapes ->
+fun switchRow(
+    icon: ImageVector,
+    title: String,
+    hint: String?,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit,
+): SettingRow = { shapes ->
     SegmentedListItem(
         checked = checked,
         onCheckedChange = onChange,
+        enabled = enabled,
         shapes = shapes,
         colors = listColors(tintSelected = false),
         leadingContent = { Icon(icon, contentDescription = null) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
         supportingContent = hint?.let { { Text(it) } },
     ) { Text(title) }
 }

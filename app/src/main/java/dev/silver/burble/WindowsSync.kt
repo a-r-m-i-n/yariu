@@ -3,6 +3,7 @@ package dev.silver.burble
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.SystemClock
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +32,7 @@ import java.security.MessageDigest
 import java.security.cert.Certificate
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
@@ -181,16 +183,35 @@ object WindowsSync {
         updateReceiver(null)
     }
 
-    suspend fun send(text: String, thenEnter: Boolean = false): Dictation.ErrorKind? {
+    internal class UndoOffer(val id: UUID, val count: Int, val expiresAt: Long)
+
+    internal data class TranscriptDelivery(val error: Dictation.ErrorKind? = null, val undo: UndoOffer? = null)
+
+    internal suspend fun send(text: String, thenEnter: Boolean = false): TranscriptDelivery {
         val bytes = text.toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_BYTES) return Dictation.ErrorKind.WINDOWS_TOO_LONG
-        val pc = receiver ?: return Dictation.ErrorKind.WINDOWS_UNPAIRED
-        val error = sendInput(pc, "transcript", bytes)
-        if (error != null || !thenEnter) return error
-        if (receiver !== pc || sendInput(pc, KeyStroke.ENTER.endpoint, ByteArray(0)) != null) {
-            return Dictation.ErrorKind.WINDOWS_FOLLOWUP_ENTER_FAILED
+        if (bytes.size > MAX_BYTES) return TranscriptDelivery(Dictation.ErrorKind.WINDOWS_TOO_LONG)
+        val pc = receiver ?: return TranscriptDelivery(Dictation.ErrorKind.WINDOWS_UNPAIRED)
+        val settings = Prefs.settings.value
+        val id = if (!thenEnter && settings.syncTranscript) UUID.randomUUID() else null
+        val undoSeconds = settings.windowsUndoSeconds
+        val endpoint = if (id == null) "transcript" else "transcript?undo=$id&undoSeconds=$undoSeconds"
+        val reply = request(pc, endpoint, bytes)
+        reply.inputError()?.let { return TranscriptDelivery(it) }
+        if (thenEnter && (receiver !== pc || sendInput(pc, KeyStroke.ENTER.endpoint, ByteArray(0)) != null)) {
+            return TranscriptDelivery(Dictation.ErrorKind.WINDOWS_FOLLOWUP_ENTER_FAILED)
         }
-        return null
+        val undo = if (id != null && receiver === pc) {
+            // Receivers that predate the setting always expire offers after eight seconds.
+            val seconds = minOf(undoSeconds, reply.undoSeconds ?: DEFAULT_WINDOWS_UNDO_SECONDS)
+            reply.undoCount?.let { UndoOffer(id, it, SystemClock.elapsedRealtime() + seconds * 1_000L) }
+        } else null
+        return TranscriptDelivery(undo = undo)
+    }
+
+    internal suspend fun undo(offer: UndoOffer): Dictation.ErrorKind? {
+        val pc = receiver ?: return Dictation.ErrorKind.WINDOWS_UNPAIRED
+        val reply = request(pc, "undo/${offer.id}", ByteArray(0))
+        return if (reply.code == 423) Dictation.ErrorKind.WINDOWS_UNDO_FAILED else reply.inputError()
     }
 
     suspend fun pressKey(key: KeyStroke): Dictation.ErrorKind? {
@@ -287,13 +308,16 @@ object WindowsSync {
         }
     }
 
-    private suspend fun sendInput(pc: Receiver, endpoint: String, bytes: ByteArray): Dictation.ErrorKind? {
-        val reply = request(pc, endpoint, bytes)
-        return reply.error ?: when (reply.code) {
+    private suspend fun sendInput(pc: Receiver, endpoint: String, bytes: ByteArray): Dictation.ErrorKind? =
+        request(pc, endpoint, bytes).inputError()
+
+    private fun Reply.inputError(): Dictation.ErrorKind? =
+        error ?: when (code) {
             204 -> null
             403 -> Dictation.ErrorKind.WINDOWS_UNPAIRED
             404 -> Dictation.ErrorKind.WINDOWS_UPDATE_REQUIRED
             409 -> Dictation.ErrorKind.WINDOWS_NO_TARGET
+            410 -> Dictation.ErrorKind.WINDOWS_UNDO_UNAVAILABLE
             412 -> Dictation.ErrorKind.WINDOWS_UPDATE_REQUIRED
             413 -> Dictation.ErrorKind.WINDOWS_TOO_LONG
             422 -> Dictation.ErrorKind.WINDOWS_UNSUPPORTED_TEXT
@@ -301,7 +325,6 @@ object WindowsSync {
             503 -> Dictation.ErrorKind.WINDOWS_CLIPBOARD_BUSY
             else -> Dictation.ErrorKind.WINDOWS_FAILED
         }
-    }
 
     private fun parse(raw: String): Receiver? {
         if (raw.length > 1024) return null
@@ -327,7 +350,13 @@ object WindowsSync {
         return Receiver(network, bluetooth, name, pin, code, transport)
     }
 
-    private class Reply(val code: Int = 0, val token: String? = null, val error: Dictation.ErrorKind? = null)
+    private class Reply(
+        val code: Int = 0,
+        val token: String? = null,
+        val error: Dictation.ErrorKind? = null,
+        val undoCount: Int? = null,
+        val undoSeconds: Int? = null,
+    )
 
     private fun clientBuilder(pc: Receiver, host: String): OkHttpClient.Builder {
         val trust = PinnedCertificate(pc.fingerprint)
@@ -394,7 +423,9 @@ object WindowsSync {
                             val token = if (endpoint == "pair" && it.code == 200 && body != null && !body.request(44)) {
                                 body.readUtf8()
                             } else null
-                            Reply(it.code, token)
+                            val undoCount = it.header("Burble-Undo-Count")?.toIntOrNull()?.takeIf { n -> n in 1..MAX_BYTES }
+                            val undoSeconds = it.header("Burble-Undo-Seconds")?.toIntOrNull()?.takeIf { n -> n in WINDOWS_UNDO_SECONDS }
+                            Reply(it.code, token, undoCount = undoCount, undoSeconds = undoSeconds)
                         }
                     } catch (e: IOException) {
                         Reply(error = networkError(e, headersStarted.get()))
