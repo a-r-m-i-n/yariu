@@ -102,7 +102,7 @@ internal sealed class DevicesWindow : Form
             return;
         }
 
-        var dialog = new PairingDialog(pairing, identity, port, bluetoothAddress, bluetoothStatus);
+        var dialog = new PairingDialog(pairing, identity, port, bluetoothAddress, bluetoothStatus) { Icon = Icon };
         pairingDialog = dialog;
         dialog.PhonePaired += (_, _) => UpdatePhones();
         dialog.FormClosed += (_, _) =>

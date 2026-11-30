@@ -48,7 +48,7 @@ internal sealed class Tray : ApplicationContext
         };
         icon = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = window.Icon,
             ContextMenuStrip = menu,
             Text = "Burble",
         };

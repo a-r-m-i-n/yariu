@@ -37,7 +37,9 @@ internal static class Program
             using var stopping = new CancellationTokenSource();
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
             using var startupDeadline = new System.Windows.Forms.Timer { Interval = 15_000 };
-            using var window = new DevicesWindow();
+            using var iconStream = typeof(Program).Assembly.GetManifestResourceStream("Burble.ico")!;
+            using var appIcon = new Icon(iconStream);
+            using var window = new DevicesWindow { Icon = appIcon };
             using var tray = new Tray(window);
             using var clipboard = new TranscriptClipboard();
             _ = window.Handle;
