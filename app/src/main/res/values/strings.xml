@@ -48,7 +48,7 @@
     <string name="push_to_talk">Push To Talk</string>
     <string name="transcript_title">Transcript</string>
     <string name="transcript_empty">Your transcribed words will appear here.</string>
-    <string name="transcript_copy">Copy to clipboard</string>
+    <string name="transcript_copy">Copy</string>
     <string name="transcript_resend">Send again</string>
     <string name="transcript_resend_title">Send transcript again?</string>
     <string name="transcript_resend_confirm">The text will go to the current input field on your Windows PC. Check that your cursor is in the right place.</string>

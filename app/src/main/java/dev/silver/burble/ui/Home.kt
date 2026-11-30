@@ -227,6 +227,7 @@ fun Home(
                             transcript = transcript,
                             onCopy = actions.copyTranscript,
                             onResend = actions.resendTranscript,
+                            syncEnabled = settings.syncTranscript,
                             resendEnabled = pairedPc != null && !dictation.recording && !manualWindowsInputSending,
                             modifier = transcriptSpace.padding(top = 24.dp),
                             syncError = syncError,

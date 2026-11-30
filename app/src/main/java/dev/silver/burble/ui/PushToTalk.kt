@@ -82,11 +82,12 @@ internal fun Transcript(
     transcript: String?,
     onCopy: (String) -> Unit,
     onResend: (String) -> Unit,
+    syncEnabled: Boolean,
     resendEnabled: Boolean,
     modifier: Modifier = Modifier,
     syncError: DeliveryError? = null,
 ) {
-    var confirmResend by remember(transcript, resendEnabled) { mutableStateOf(false) }
+    var confirmResend by remember(transcript, syncEnabled, resendEnabled) { mutableStateOf(false) }
     Card(modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(stringResource(R.string.transcript_title), style = MaterialTheme.typography.titleMedium)
@@ -118,14 +119,16 @@ internal fun Transcript(
                     TextButton(onClick = { onCopy(transcript) }) {
                         Text(stringResource(R.string.transcript_copy))
                     }
-                    TextButton(onClick = { confirmResend = true }, enabled = resendEnabled) {
-                        Text(stringResource(R.string.transcript_resend))
+                    if (syncEnabled) {
+                        TextButton(onClick = { confirmResend = true }, enabled = resendEnabled) {
+                            Text(stringResource(R.string.transcript_resend))
+                        }
                     }
                 }
             }
         }
     }
-    if (confirmResend && transcript != null) {
+    if (syncEnabled && confirmResend && transcript != null) {
         AlertDialog(
             onDismissRequest = { confirmResend = false },
             title = { Text(stringResource(R.string.transcript_resend_title)) },
