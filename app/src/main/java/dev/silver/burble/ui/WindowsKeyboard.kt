@@ -2,21 +2,17 @@ package dev.silver.burble.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -24,19 +20,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.KeyboardBackspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
-import androidx.compose.material.icons.automirrored.filled.KeyboardTab
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.SpaceBar
-import androidx.compose.material.icons.filled.Window
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -52,102 +44,95 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import dev.silver.burble.R
+import dev.silver.burble.R as Res
+import dev.silver.burble.WindowsKey
+import dev.silver.burble.WindowsKey.*
+import dev.silver.burble.WindowsKeyFavorite
+import dev.silver.burble.WindowsModifier
 import dev.silver.burble.WindowsSync.DeliveryError
 import dev.silver.burble.WindowsSync.KeyStroke
 import kotlinx.coroutines.delay
 
 private val keycapShape = RoundedCornerShape(8.dp)
-private val keyboardKeyGap = 8.dp
-private val keyboardIcon = Modifier.size(36.dp)
 private const val BACKSPACE_REPEAT_INTERVAL_MS = 100L
 
 private val enterCombinations = listOf(
-    KeyStroke.SHIFT_ENTER to R.string.sync_shift_enter,
-    KeyStroke.CTRL_ENTER to R.string.sync_ctrl_enter,
-    KeyStroke.SHIFT_CTRL_ENTER to R.string.sync_shift_ctrl_enter,
+    KeyStroke.SHIFT_ENTER to Res.string.sync_shift_enter,
+    KeyStroke.CTRL_ENTER to Res.string.sync_ctrl_enter,
+    KeyStroke.SHIFT_CTRL_ENTER to Res.string.sync_shift_ctrl_enter,
 )
 
-private val tabCombinations = listOf(
-    KeyStroke.CTRL_TAB to R.string.sync_key_ctrl_tab,
-    KeyStroke.SHIFT_TAB to R.string.sync_key_shift_tab,
-    KeyStroke.ALT_TAB to R.string.sync_key_alt_tab,
-    KeyStroke.WIN_TAB to R.string.sync_key_win_tab,
+private val keyboardRows = listOf(
+    listOf(ESCAPE, F1, F2, F3, F4, F5, F6, PRINT_SCREEN),
+    listOf(TAB, F7, F8, F9, F10, F11, F12, SCROLL_LOCK, PAUSE),
+    listOf(DIGIT1, DIGIT2, DIGIT3, DIGIT4, DIGIT5, DIGIT6, DIGIT7, DIGIT8, DIGIT9, DIGIT0),
+    listOf(Q, W, E, R, T, Y, U, I, O, P),
+    listOf(A, S, D, F, G, H, J, K, L, ENTER),
+    listOf(Z, X, C, V, B, N, M, COMMA, PERIOD, BACKSPACE),
+    listOf(GRAVE, MINUS, EQUALS, LEFT_BRACKET, RIGHT_BRACKET, BACKSLASH, SEMICOLON, APOSTROPHE, SLASH, ISO),
+    listOf(CAPS_LOCK, SPACE, MENU, LEFT, UP, DOWN, RIGHT),
+    listOf(INSERT, DELETE, HOME, END, PAGE_UP, PAGE_DOWN),
 )
 
 @Composable
-internal fun WindowsKeyboardButton(
-    available: Boolean,
+internal fun WindowsFavoritesBar(
+    favorites: List<WindowsKeyFavorite>,
+    enabled: Boolean,
     sending: Boolean,
-    syncError: DeliveryError?,
     onKey: (KeyStroke) -> Unit,
-    modifier: Modifier = Modifier,
+    onOpenKeyboard: () -> Unit,
+    onRemove: (KeyStroke) -> Unit,
+    onChangeDisplay: (KeyStroke, Boolean) -> Unit,
+    onMove: (KeyStroke, Int) -> Unit,
 ) {
-    var open by remember(available) { mutableStateOf(false) }
-    val label = stringResource(R.string.sync_keyboard)
-    WindowsKeyButton(
-        icon = Icons.Filled.Keyboard,
-        label = label,
-        enabled = available && !sending,
-        onClick = { open = true },
-        modifier = modifier,
-        iconModifier = Modifier.size(32.dp),
-    )
-    if (open) {
-        Dialog(
-            onDismissRequest = { open = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    val label = stringResource(Res.string.sync_key_favorites)
+    Row(
+        Modifier.fillMaxWidth().semantics { paneTitle = label },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WindowsKeyButton(
+            icon = Icons.Filled.Keyboard,
+            label = stringResource(Res.string.sync_keyboard),
+            enabled = enabled,
+            onClick = onOpenKeyboard,
+            modifier = Modifier.size(48.dp),
+        )
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            BoxWithConstraints(
-                modifier = Modifier.fillMaxSize().safeDrawingPadding(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(Modifier.matchParentSize().pointerInput(Unit) {
-                    detectTapGestures { open = false }
-                })
-                Surface(
-                    modifier = Modifier
-                        .widthIn(max = 600.dp)
-                        .fillMaxWidth(0.92f)
-                        .heightIn(max = maxHeight * 0.82f)
-                        .semantics { paneTitle = label },
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    BoxWithConstraints(Modifier.padding(16.dp)) {
-                        // Six key heights, four gaps and extra spacing above the arrows.
-                        val keyHeight = minOf(maxWidth / 4, (maxHeight - keyboardKeyGap * 6) / 6)
-                            .coerceIn(56.dp, 76.dp)
-                        Column(
-                            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            if (syncError != null && !sending) {
-                                Text(
-                                    syncError.message(LocalContext.current),
-                                    modifier = Modifier.padding(bottom = 12.dp)
-                                        .semantics { liveRegion = LiveRegionMode.Polite },
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                            WindowsKeyboardKeys(keyHeight, onKey)
-                        }
-                    }
+            if (favorites.isEmpty()) {
+                Text(
+                    stringResource(Res.string.sync_key_favorites_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            favorites.forEachIndexed { index, favorite ->
+                key(favorite.stroke) {
+                    WindowsFavorite(
+                        favorite, enabled && !sending, onKey, onRemove, onChangeDisplay, onMove,
+                        canMoveEarlier = index > 0, canMoveLater = index < favorites.lastIndex,
+                    )
                 }
             }
         }
@@ -155,121 +140,256 @@ internal fun WindowsKeyboardButton(
 }
 
 @Composable
-private fun WindowsKeyboardKeys(keyHeight: Dp, onKey: (KeyStroke) -> Unit) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(keyboardKeyGap),
+private fun WindowsFavorite(
+    favorite: WindowsKeyFavorite,
+    enabled: Boolean,
+    onKey: (KeyStroke) -> Unit,
+    onRemove: (KeyStroke) -> Unit,
+    onChangeDisplay: (KeyStroke, Boolean) -> Unit,
+    onMove: (KeyStroke, Int) -> Unit,
+    canMoveEarlier: Boolean,
+    canMoveLater: Boolean,
+) {
+    var menuOpen by remember(enabled) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val stroke = favorite.stroke
+    val keys = WindowsModifier.entries.filter { it in stroke.modifiers }.map { it.key } + stroke.key
+    val label = keys.map { keyDescription(it) }.joinToString(" ")
+    Box {
+        Surface(
+            shape = keycapShape,
+            color = colors.surfaceContainerHigh,
+            contentColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
         ) {
-            val row = Modifier.fillMaxWidth()
-            val gap = Arrangement.spacedBy(keyboardKeyGap)
-            Row(row, horizontalArrangement = gap) {
-                WindowsKeyButton(
-                    null,
-                    stringResource(R.string.sync_key_escape),
-                    enabled = true,
-                    onClick = { onKey(KeyStroke.ESCAPE) },
-                    modifier = Modifier.weight(1f).height(keyHeight),
-                    shape = keycapShape,
-                )
-                Spacer(Modifier.weight(2f))
-                WindowsBackspaceKey(Modifier.weight(2f).height(keyHeight)) { onKey(KeyStroke.BACKSPACE) }
-            }
-            Row(row, horizontalArrangement = gap) {
-                WindowsKeyWithMenu(
-                    icon = Icons.AutoMirrored.Filled.KeyboardTab,
-                    label = stringResource(R.string.sync_key_tab),
-                    menuLabel = stringResource(R.string.sync_keyboard_tab_combinations),
-                    key = KeyStroke.TAB,
-                    combinations = tabCombinations,
-                    enabled = true,
-                    onKey = onKey,
-                    modifier = Modifier.weight(1.25f).height(keyHeight),
-                    shape = keycapShape,
-                    iconModifier = keyboardIcon,
-                )
-                Spacer(Modifier.weight(1.25f))
-                WindowsKeyWithMenu(
-                    icon = Icons.AutoMirrored.Filled.KeyboardReturn,
-                    label = stringResource(R.string.sync_enter),
-                    menuLabel = stringResource(R.string.sync_enter_combinations),
-                    key = KeyStroke.ENTER,
-                    combinations = enterCombinations,
-                    enabled = true,
-                    onKey = onKey,
-                    modifier = Modifier.weight(2.5f).height(keyHeight * 2),
-                    shape = keycapShape,
-                    iconModifier = keyboardIcon,
-                )
-            }
-            Row(row, horizontalArrangement = gap) {
-                WindowsKeyButton(
-                    Icons.Filled.Window,
-                    stringResource(R.string.sync_key_windows),
-                    enabled = true,
-                    onClick = { onKey(KeyStroke.WINDOWS) },
-                    modifier = Modifier.weight(1f).height(keyHeight),
-                    shape = keycapShape,
-                    iconModifier = keyboardIcon,
-                )
-                WindowsKeyButton(
-                    Icons.Filled.SpaceBar,
-                    stringResource(R.string.sync_key_space),
-                    enabled = true,
-                    onClick = { onKey(KeyStroke.SPACE) },
-                    modifier = Modifier.weight(4f).height(keyHeight),
-                    shape = keycapShape,
-                    iconModifier = keyboardIcon,
-                )
-            }
-            Column(
-                modifier = Modifier.padding(top = keyboardKeyGap * 2),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = gap,
+            Box(
+                Modifier.combinedClickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = { onKey(stroke) },
+                    onLongClick = { menuOpen = true },
+                    onLongClickLabel = stringResource(Res.string.sync_key_favorite_edit),
+                ).heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                val arrowSize = Modifier.size(keyHeight)
-                WindowsKeyButton(
-                    Icons.Filled.KeyboardArrowUp,
-                    stringResource(R.string.sync_key_up),
-                    enabled = true,
-                    onClick = { onKey(KeyStroke.UP) },
-                    modifier = arrowSize,
-                    shape = keycapShape,
-                    iconModifier = keyboardIcon,
-                )
-                Row(horizontalArrangement = gap) {
-                    WindowsKeyButton(
-                        Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        stringResource(R.string.sync_key_left),
-                        enabled = true,
-                        onClick = { onKey(KeyStroke.LEFT) },
-                        modifier = arrowSize,
-                        shape = keycapShape,
-                        iconModifier = keyboardIcon,
-                    )
-                    WindowsKeyButton(
-                        Icons.Filled.KeyboardArrowDown,
-                        stringResource(R.string.sync_key_down),
-                        enabled = true,
-                        onClick = { onKey(KeyStroke.DOWN) },
-                        modifier = arrowSize,
-                        shape = keycapShape,
-                        iconModifier = keyboardIcon,
-                    )
-                    WindowsKeyButton(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        stringResource(R.string.sync_key_right),
-                        enabled = true,
-                        onClick = { onKey(KeyStroke.RIGHT) },
-                        modifier = arrowSize,
-                        shape = keycapShape,
-                        iconModifier = keyboardIcon,
-                    )
+                val labelSemantics = Modifier.clearAndSetSemantics { contentDescription = label }
+                if (favorite.showSymbols) {
+                    Row(
+                        labelSemantics,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        keys.forEach { key ->
+                            val icon = when (key) {
+                                TAB -> Res.drawable.ic_windows_tab
+                                SHIFT -> Res.drawable.ic_windows_shift
+                                ENTER -> Res.drawable.ic_windows_enter
+                                else -> null
+                            }
+                            if (icon != null) {
+                                Icon(painterResource(icon), contentDescription = null)
+                            } else {
+                                val style = when (key) {
+                                    CONTROL, ALT -> MaterialTheme.typography.labelLarge
+                                    else -> MaterialTheme.typography.titleLarge
+                                }
+                                Text(keySymbol(key), style = style)
+                            }
+                        }
+                    }
+                } else {
+                    Text(label, labelSemantics, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = {
+                    Text(stringResource(
+                        if (favorite.showSymbols) Res.string.sync_key_favorite_show_names
+                        else Res.string.sync_key_favorite_show_symbols,
+                    ))
+                },
+                onClick = {
+                    menuOpen = false
+                    onChangeDisplay(stroke, !favorite.showSymbols)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.sync_key_favorite_move_earlier)) },
+                enabled = canMoveEarlier,
+                onClick = { menuOpen = false; onMove(stroke, -1) },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.sync_key_favorite_move_later)) },
+                enabled = canMoveLater,
+                onClick = { menuOpen = false; onMove(stroke, 1) },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.sync_key_favorite_remove)) },
+                onClick = { menuOpen = false; onRemove(stroke) },
+            )
+        }
     }
+}
+
+@Composable
+internal fun WindowsKeyboard(
+    favorites: List<WindowsKeyFavorite>,
+    sending: Boolean,
+    syncError: DeliveryError?,
+    onKey: (KeyStroke) -> Unit,
+    onFavorite: (KeyStroke) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var modifiers by remember { mutableStateOf(emptySet<WindowsModifier>()) }
+    var saving by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<Int?>(null) }
+    val activate: (WindowsKey, Set<WindowsModifier>) -> Unit = { key, selected ->
+        val stroke = KeyStroke(key, selected)
+        modifiers = emptySet()
+        if (saving) {
+            val alreadySaved = favorites.any { it.stroke == stroke }
+            if (!alreadySaved) onFavorite(stroke)
+            feedback = if (alreadySaved) Res.string.sync_key_favorite_exists else Res.string.sync_key_favorite_added
+            saving = false
+        } else {
+            feedback = null
+            onKey(stroke)
+        }
+    }
+
+    val title = stringResource(Res.string.sync_keyboard)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(0.96f).semantics { paneTitle = title },
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Column(Modifier.padding(12.dp).verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    WindowsKeyButton(
+                        icon = Icons.Filled.Star,
+                        label = stringResource(Res.string.sync_key_favorite_add),
+                        enabled = true,
+                        selected = saving,
+                        onClick = { saving = !saving; feedback = null },
+                        modifier = Modifier.size(48.dp),
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.sync_key_close_keyboard))
+                    }
+                }
+                val deliveryError = syncError?.takeUnless { saving || sending || feedback != null }
+                val status = when {
+                    saving -> stringResource(Res.string.sync_key_favorite_capture)
+                    deliveryError != null -> deliveryError.message(LocalContext.current)
+                    else -> stringResource(feedback ?: Res.string.sync_key_modifier_hint)
+                }
+                Text(
+                    status,
+                    Modifier.padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (deliveryError != null) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        WindowsModifier.entries.forEach { modifier ->
+                            WindowsKeyButton(
+                                icon = null,
+                                label = modifier.key.label,
+                                enabled = true,
+                                selected = modifier in modifiers,
+                                onClick = {
+                                    modifiers = if (modifier in modifiers) modifiers - modifier else modifiers + modifier
+                                    feedback = null
+                                },
+                                onLongClick = { activate(modifier.key, emptySet()) },
+                                onLongClickLabel = stringResource(
+                                    if (saving) Res.string.sync_key_favorite_modifier_alone else Res.string.sync_key_send_modifier_alone,
+                                ),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shape = keycapShape,
+                                compact = true,
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        keyboardRows.forEach { keys ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                keys.forEach { key ->
+                                    val keyModifier = Modifier.weight(if (key == SPACE) 3f else 1f).heightIn(min = 44.dp)
+                                    val press = { activate(key, modifiers) }
+                                    if (key == BACKSPACE && modifiers.isEmpty() && !saving) {
+                                        WindowsBackspaceKey(keyModifier, press)
+                                    } else {
+                                        KeyboardKeycap(key, keyModifier, onClick = press)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.size(8.dp))
+                Text(stringResource(Res.string.sync_key_layout_hint), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun keyDescription(key: WindowsKey): String = when (key) {
+    ESCAPE -> stringResource(Res.string.sync_key_escape)
+    PRINT_SCREEN -> stringResource(Res.string.sync_key_print_screen)
+    SCROLL_LOCK -> stringResource(Res.string.sync_key_scroll_lock)
+    BACKSPACE -> stringResource(Res.string.sync_key_backspace)
+    CAPS_LOCK -> stringResource(Res.string.sync_key_caps_lock)
+    INSERT -> stringResource(Res.string.sync_key_insert)
+    DELETE -> stringResource(Res.string.sync_key_delete)
+    PAGE_UP -> stringResource(Res.string.sync_key_page_up)
+    PAGE_DOWN -> stringResource(Res.string.sync_key_page_down)
+    CONTROL -> stringResource(Res.string.sync_key_control)
+    LEFT -> stringResource(Res.string.sync_key_left)
+    UP -> stringResource(Res.string.sync_key_up)
+    DOWN -> stringResource(Res.string.sync_key_down)
+    RIGHT -> stringResource(Res.string.sync_key_right)
+    WINDOWS -> stringResource(Res.string.sync_key_windows)
+    else -> key.label
+}
+
+private fun keySymbol(key: WindowsKey): String = when (key) {
+    ESCAPE -> "⎋"
+    CAPS_LOCK -> "⇪"
+    SPACE -> "␣"
+    DELETE -> "⌦"
+    PAGE_UP -> "⇞"
+    PAGE_DOWN -> "⇟"
+    WINDOWS -> "⊞"
+    MENU -> "☰"
+    else -> key.label
+}
+
+@Composable
+private fun KeyboardKeycap(
+    key: WindowsKey,
+    modifier: Modifier,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    interactionSource: MutableInteractionSource? = null,
+) {
+    WindowsKeyButton(
+        icon = null,
+        label = key.label,
+        description = keyDescription(key),
+        enabled = true,
+        onClick = onClick,
+        modifier = modifier,
+        shape = keycapShape,
+        onLongClick = onLongClick,
+        interactionSource = interactionSource,
+        compact = true,
+    )
 }
 
 @Composable
@@ -288,17 +408,7 @@ private fun WindowsBackspaceKey(modifier: Modifier, onBackspace: () -> Unit) {
             }
         }
     }
-    WindowsKeyButton(
-        icon = Icons.AutoMirrored.Filled.KeyboardBackspace,
-        label = stringResource(R.string.sync_key_backspace),
-        enabled = true,
-        onClick = onBackspace,
-        modifier = modifier,
-        shape = keycapShape,
-        onLongClick = onBackspace,
-        interactionSource = interactions,
-        iconModifier = keyboardIcon,
-    )
+    KeyboardKeycap(BACKSPACE, modifier, onBackspace, onBackspace, interactions)
 }
 
 @Composable
@@ -313,7 +423,7 @@ internal fun WindowsEnterButton(
     if (onFinishRecording != null) {
         WindowsKeyButton(
             icon = icon,
-            label = stringResource(R.string.sync_finish_with_enter),
+            label = stringResource(Res.string.sync_finish_with_enter),
             enabled = enabled,
             onClick = onFinishRecording,
             modifier = modifier,
@@ -321,46 +431,19 @@ internal fun WindowsEnterButton(
         )
         return
     }
-    WindowsKeyWithMenu(
-        icon = icon,
-        label = stringResource(R.string.sync_enter),
-        menuLabel = stringResource(R.string.sync_enter_combinations),
-        key = KeyStroke.ENTER,
-        combinations = enterCombinations,
-        enabled = enabled,
-        onKey = onKey,
-        modifier = modifier,
-        iconModifier = iconModifier,
-    )
-}
-
-@Composable
-private fun WindowsKeyWithMenu(
-    icon: ImageVector,
-    label: String,
-    menuLabel: String,
-    key: KeyStroke,
-    combinations: List<Pair<KeyStroke, Int>>,
-    enabled: Boolean,
-    onKey: (KeyStroke) -> Unit,
-    modifier: Modifier = Modifier,
-    shape: Shape = CircleShape,
-    iconModifier: Modifier = Modifier,
-) {
     var menuOpen by remember(enabled) { mutableStateOf(false) }
     Box(modifier, propagateMinConstraints = true) {
         WindowsKeyButton(
             icon = icon,
-            label = label,
+            label = stringResource(Res.string.sync_enter),
             enabled = enabled,
-            onClick = { onKey(key) },
+            onClick = { onKey(KeyStroke.ENTER) },
             onLongClick = { menuOpen = true },
-            onLongClickLabel = menuLabel,
-            shape = shape,
+            onLongClickLabel = stringResource(Res.string.sync_enter_combinations),
             iconModifier = iconModifier,
         )
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            combinations.forEach { (combination, labelRes) ->
+            enterCombinations.forEach { (combination, labelRes) ->
                 DropdownMenuItem(
                     text = { Text(stringResource(labelRes)) },
                     onClick = {
@@ -385,13 +468,20 @@ internal fun WindowsKeyButton(
     onLongClickLabel: String? = null,
     interactionSource: MutableInteractionSource? = null,
     iconModifier: Modifier = Modifier,
+    selected: Boolean? = null,
+    compact: Boolean = false,
+    description: String = label,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.size(56.dp),
         shape = shape,
-        color = colors.surface,
-        contentColor = if (enabled) colors.primary else colors.onSurface.copy(alpha = 0.38f),
+        color = if (selected == true) colors.primaryContainer else colors.surface,
+        contentColor = when {
+            !enabled -> colors.onSurface.copy(alpha = 0.38f)
+            selected == true -> colors.onPrimaryContainer
+            else -> colors.primary
+        },
         border = BorderStroke(1.dp, if (enabled) colors.outline else colors.onSurface.copy(alpha = 0.12f)),
     ) {
         Box(
@@ -402,13 +492,18 @@ internal fun WindowsKeyButton(
                 onLongClick = onLongClick,
                 onLongClickLabel = onLongClickLabel,
                 interactionSource = interactionSource,
-            ),
+            ).semantics { if (selected != null) this.selected = selected },
             contentAlignment = Alignment.Center,
         ) {
             if (icon == null) {
-                Text(label, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    label,
+                    Modifier.clearAndSetSemantics { contentDescription = description },
+                    style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                )
             } else {
-                Icon(icon, contentDescription = label, modifier = iconModifier)
+                Icon(icon, contentDescription = description, modifier = iconModifier)
             }
         }
     }

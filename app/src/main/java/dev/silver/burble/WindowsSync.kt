@@ -81,24 +81,36 @@ object WindowsSync {
         }
     }
 
-    enum class KeyStroke(internal val endpoint: String) {
-        ENTER("enter"),
-        SHIFT_ENTER("enter/shift"),
-        CTRL_ENTER("enter/ctrl"),
-        SHIFT_CTRL_ENTER("enter/shift-ctrl"),
-        TAB("keys/tab"),
-        SPACE("keys/space"),
-        BACKSPACE("keys/backspace"),
-        ESCAPE("keys/escape"),
-        WINDOWS("keys/windows"),
-        LEFT("keys/left"),
-        UP("keys/up"),
-        DOWN("keys/down"),
-        RIGHT("keys/right"),
-        SHIFT_TAB("keys/shift-tab"),
-        CTRL_TAB("keys/ctrl-tab"),
-        WIN_TAB("keys/win-tab"),
-        ALT_TAB("keys/alt-tab"),
+    data class KeyStroke(val key: WindowsKey, val modifiers: Set<WindowsModifier> = emptySet()) {
+        internal val token: String
+            get() = WindowsModifier.entries.filter { it in modifiers }
+                .joinToString("", postfix = key.token) { "${it.token}-" }
+
+        internal val endpoint: String
+            get() = when (this) {
+                ENTER -> "enter"
+                SHIFT_ENTER -> "enter/shift"
+                CTRL_ENTER -> "enter/ctrl"
+                SHIFT_CTRL_ENTER -> "enter/shift-ctrl"
+                else -> "keys/$token"
+            }
+
+        companion object {
+            val ENTER = KeyStroke(WindowsKey.ENTER)
+            val SHIFT_ENTER = KeyStroke(WindowsKey.ENTER, setOf(WindowsModifier.SHIFT))
+            val CTRL_ENTER = KeyStroke(WindowsKey.ENTER, setOf(WindowsModifier.CTRL))
+            val SHIFT_CTRL_ENTER = KeyStroke(WindowsKey.ENTER, setOf(WindowsModifier.CTRL, WindowsModifier.SHIFT))
+
+            internal fun fromToken(token: String): KeyStroke? {
+                val parts = token.split('-')
+                val key = WindowsKey.entries.firstOrNull { it.token == parts.last() } ?: return null
+                val modifiers = parts.dropLast(1).map { part ->
+                    WindowsModifier.entries.firstOrNull { it.token == part } ?: return null
+                }.toSet()
+                if (modifiers.isNotEmpty() && WindowsModifier.entries.any { it.key == key }) return null
+                return KeyStroke(key, modifiers).takeIf { it.token == token }
+            }
+        }
     }
 
     enum class Transport(val label: Int) {

@@ -26,23 +26,24 @@ internal static class TextInput
     private sealed record PendingUndo(UndoOffer Offer, nint Foreground, nint Focus, long ExpiresAt);
     private static PendingUndo? pendingUndo;
 
-    private static readonly Dictionary<string, (ushort Key, ushort[] Modifiers)> Shortcuts = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, ushort> ShortcutModifiers = new(StringComparer.Ordinal)
     {
-        ["tab"] = (TabKey, []),
-        ["space"] = (0x20, []),
-        ["backspace"] = (BackspaceKey, []),
-        ["escape"] = (0x1B, []),
-        ["windows"] = (WindowsKey, []),
-        ["left"] = (LeftKey, []),
-        ["up"] = (UpKey, []),
-        ["down"] = (DownKey, []),
-        ["right"] = (RightKey, []),
-        ["shift-tab"] = (TabKey, [ShiftKey]),
-        ["ctrl-tab"] = (TabKey, [ControlKey]),
-        ["win-tab"] = (TabKey, [WindowsKey]),
-        ["alt-tab"] = (TabKey, [AltKey]),
-        ["alt-shift-tab"] = (TabKey, [AltKey, ShiftKey]),
-        ["win-d"] = (0x44, [WindowsKey]),
+        ["ctrl"] = ControlKey, ["alt"] = AltKey, ["shift"] = ShiftKey, ["win"] = WindowsKey,
+    };
+
+    private static readonly Dictionary<string, ushort> ShortcutKeys = new(StringComparer.Ordinal)
+    {
+        ["backspace"] = BackspaceKey, ["tab"] = TabKey, ["enter"] = ReturnKey,
+        ["control"] = ControlKey, ["alt"] = AltKey, ["shift"] = ShiftKey, ["windows"] = WindowsKey,
+        ["pause"] = 0x13, ["caps_lock"] = 0x14, ["escape"] = 0x1B, ["space"] = 0x20,
+        ["page_up"] = 0x21, ["page_down"] = 0x22, ["end"] = 0x23, ["home"] = 0x24,
+        ["left"] = LeftKey, ["up"] = UpKey, ["right"] = RightKey, ["down"] = DownKey,
+        ["print_screen"] = 0x2C, ["insert"] = 0x2D, ["delete"] = 0x2E, ["menu"] = 0x5D,
+        ["scroll_lock"] = 0x91,
+        // OEM virtual keys use the active Windows keyboard layout.
+        ["semicolon"] = 0xBA, ["equals"] = 0xBB, ["comma"] = 0xBC, ["minus"] = 0xBD,
+        ["period"] = 0xBE, ["slash"] = 0xBF, ["grave"] = 0xC0, ["left_bracket"] = 0xDB,
+        ["backslash"] = 0xDC, ["right_bracket"] = 0xDD, ["apostrophe"] = 0xDE, ["iso"] = 0xE2,
     };
 
     internal enum MouseAction : uint
@@ -78,8 +79,6 @@ internal static class TextInput
         Guid sender = default)
     {
         if (mode == InputMode.Undo) return Undo(Guid.Parse(value), sender);
-        Interlocked.Exchange(ref pendingUndo, null);
-
         // Explicit key presses also target the desktop, task switcher, and menus.
         if (mode != InputMode.Transcript)
         {
@@ -89,12 +88,15 @@ internal static class TextInput
                 InputMode.ShiftEnter => (ReturnKey, [ShiftKey]),
                 InputMode.CtrlEnter => (ReturnKey, [ControlKey]),
                 InputMode.ShiftCtrlEnter => (ReturnKey, [ControlKey, ShiftKey]),
-                InputMode.Shortcut when Shortcuts.TryGetValue(value, out var mapped) => mapped,
+                InputMode.Shortcut => ParseShortcut(value),
                 _ => null,
             };
-            return shortcut is { } keys ? SendShortcut(keys.Key, keys.Modifiers) : 404;
+            if (shortcut is not { } keys) return 404;
+            Interlocked.Exchange(ref pendingUndo, null);
+            return SendShortcut(keys.Key, keys.Modifiers);
         }
 
+        Interlocked.Exchange(ref pendingUndo, null);
         nint foreground = GetForegroundWindow();
         nint focus = FocusedWindow();
         if (foreground == 0 || focus == 0 || foreground == GetShellWindow()) return 409;
@@ -147,6 +149,32 @@ internal static class TextInput
         return SendShortcut(UndoKey, ControlKey);
     }
 
+    private static (ushort Key, ushort[] Modifiers)? ParseShortcut(string value)
+    {
+        if (value.Length > 48) return null;
+        string[] parts = value.Split('-');
+        if (parts.Length > ShortcutModifiers.Count + 1) return null;
+        string name = parts[^1];
+        if (!ShortcutKeys.TryGetValue(name, out ushort key))
+        {
+            if (name is [>= 'a' and <= 'z']) key = char.ToUpperInvariant(name[0]);
+            else if (name is ['d', 'i', 'g', 'i', 't', >= '0' and <= '9']) key = name[^1];
+            else if (name is ['f', >= '1' and <= '9']) key = (ushort)(0x70 + name[1] - '1');
+            else if (name is "f10" or "f11" or "f12") key = (ushort)(0x79 + name[2] - '0');
+            else return null;
+        }
+
+        var modifiers = new ushort[parts.Length - 1];
+        if (modifiers.Length > 0 && key is (ControlKey or AltKey or ShiftKey or WindowsKey)) return null;
+        for (int i = 0; i < modifiers.Length; i++)
+        {
+            if (!ShortcutModifiers.TryGetValue(parts[i], out ushort modifier) ||
+                Array.IndexOf(modifiers, modifier, 0, i) >= 0) return null;
+            modifiers[i] = modifier;
+        }
+        return (key, modifiers);
+    }
+
     private static int SendShortcut(ushort key, params ushort[] modifiers)
     {
         int modifierCount = modifiers.Length;
@@ -193,7 +221,8 @@ internal static class TextInput
 
     private static Input VirtualKey(ushort key, uint flags = 0)
     {
-        if (key is LeftKey or UpKey or RightKey or DownKey or WindowsKey) flags |= ExtendedKey;
+        if (key is (>= 0x21 and <= 0x28) or 0x2C or 0x2D or 0x2E or WindowsKey or 0x5D)
+            flags |= ExtendedKey;
         return new Input
         {
             Type = Keyboard,

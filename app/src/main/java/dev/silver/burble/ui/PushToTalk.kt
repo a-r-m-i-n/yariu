@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Stop
@@ -76,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.silver.burble.Dictation
 import dev.silver.burble.Dictation.ReleaseAction
 import dev.silver.burble.R
+import dev.silver.burble.WindowsKeyFavorite
 import dev.silver.burble.WindowsSync.DeliveryError
 import dev.silver.burble.WindowsSync.KeyStroke
 import dev.silver.burble.message
@@ -192,6 +194,9 @@ internal fun PushToTalk(
     manualWindowsInputSending: Boolean = false,
     onWindowsKey: (KeyStroke) -> Unit = {},
     onOpenTrackpad: () -> Unit = {},
+    windowsKeyFavorites: List<WindowsKeyFavorite> = emptyList(),
+    showWindowsKeyFavorites: Boolean = true,
+    onChangeWindowsKeyFavorites: ((List<WindowsKeyFavorite>) -> List<WindowsKeyFavorite>) -> Unit = {},
 ) {
     val listening = dictation == Dictation.State.Listening
     val finishing = dictation == Dictation.State.Finishing
@@ -219,6 +224,8 @@ internal fun PushToTalk(
     val windowsUndo by Dictation.windowsUndo.collectAsStateWithLifecycle()
     val undo = windowsUndo.takeIf { syncEnabled && !listening && !finishing && !manualWindowsInputSending }
     var confirmUndo by remember(undo) { mutableStateOf(false) }
+    var keyboardOpen by remember(syncEnabled, listening, finishing) { mutableStateOf(false) }
+    val openKeyboard = { keyboardOpen = true }
     val ringLevel by animateFloatAsState(
         targetValue = if (listening) ((level - 0.5f) * 2f).coerceIn(0f, 1f) else 0f,
         animationSpec = tween(80),
@@ -247,6 +254,33 @@ internal fun PushToTalk(
                 textAlign = TextAlign.Center,
             )
         }
+        if (syncEnabled && showWindowsKeyFavorites) {
+            WindowsFavoritesBar(
+                favorites = windowsKeyFavorites,
+                enabled = !listening && !finishing,
+                sending = manualWindowsInputSending,
+                onKey = onWindowsKey,
+                onOpenKeyboard = openKeyboard,
+                onRemove = { stroke -> onChangeWindowsKeyFavorites { favorites -> favorites.filterNot { it.stroke == stroke } } },
+                onChangeDisplay = { stroke, showSymbols ->
+                    onChangeWindowsKeyFavorites { favorites ->
+                        favorites.map { if (it.stroke == stroke) it.copy(showSymbols = showSymbols) else it }
+                    }
+                },
+                onMove = { stroke, offset ->
+                    onChangeWindowsKeyFavorites { favorites ->
+                        val index = favorites.indexOfFirst { it.stroke == stroke }
+                        val destination = index + offset
+                        if (index >= 0 && destination in favorites.indices) {
+                            favorites.toMutableList().apply {
+                                val favorite = removeAt(index)
+                                add(destination, favorite)
+                            }
+                        } else favorites
+                    }
+                },
+            )
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).padding(top = undoOverhang), contentAlignment = Alignment.Center) {
                 if (listening) {
@@ -269,10 +303,16 @@ internal fun PushToTalk(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        WindowsKeyboardButton(
-                            !finishing, manualWindowsInputSending, syncError, onWindowsKey,
-                            modifier = Modifier.size(64.dp),
-                        )
+                        if (!showWindowsKeyFavorites) {
+                            WindowsKeyButton(
+                                icon = Icons.Filled.Keyboard,
+                                label = stringResource(R.string.sync_keyboard),
+                                enabled = !finishing,
+                                onClick = openKeyboard,
+                                modifier = Modifier.size(64.dp),
+                                iconModifier = Modifier.size(32.dp),
+                            )
+                        }
                         WindowsKeyButton(
                             icon = Icons.Filled.Mouse,
                             label = stringResource(R.string.trackpad_title),
@@ -281,7 +321,7 @@ internal fun PushToTalk(
                                 Dictation.clearWindowsUndo()
                                 onOpenTrackpad()
                             },
-                            modifier = Modifier.size(64.dp),
+                            modifier = if (showWindowsKeyFavorites) sideButtonSize else Modifier.size(64.dp),
                             iconModifier = Modifier.size(32.dp),
                         )
                     }
@@ -417,6 +457,20 @@ internal fun PushToTalk(
             }
         }
         Text(actionText, style = MaterialTheme.typography.titleMedium)
+    }
+    if (keyboardOpen) {
+        WindowsKeyboard(
+            favorites = windowsKeyFavorites,
+            sending = manualWindowsInputSending,
+            syncError = syncError,
+            onKey = onWindowsKey,
+            onFavorite = { stroke ->
+                onChangeWindowsKeyFavorites { favorites ->
+                    if (favorites.any { it.stroke == stroke }) favorites else favorites + WindowsKeyFavorite(stroke)
+                }
+            },
+            onDismiss = { keyboardOpen = false },
+        )
     }
     if (confirmUndo && undo != null) {
         AlertDialog(

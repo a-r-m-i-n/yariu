@@ -70,6 +70,9 @@ data class Settings(
     val keepScreenOn: Boolean = false,
     val windowsUndoSeconds: Int = DEFAULT_WINDOWS_UNDO_SECONDS,
     val transcriptHistoryLimit: Int = DEFAULT_TRANSCRIPT_HISTORY_LIMIT,
+    val windowsKeyFavorites: List<WindowsKeyFavorite> =
+        listOf(WindowsKey.TAB, WindowsKey.ESCAPE, WindowsKey.BACKSPACE).map { WindowsKeyFavorite(WindowsSync.KeyStroke(it)) },
+    val showWindowsKeyFavorites: Boolean = true,
 )
 
 /** App settings in SharedPreferences, mirrored in a StateFlow every screen and service reads. */
@@ -139,6 +142,13 @@ object Prefs {
             .putBoolean("keepScreenOn", next.keepScreenOn)
             .putInt("windowsUndoSeconds", next.windowsUndoSeconds)
             .putInt("transcriptHistoryLimit", next.transcriptHistoryLimit)
+            .putString("windowsKeyFavorites", next.windowsKeyFavorites.joinToString(",") { favorite ->
+                val display = if (favorite.showSymbols) "symbols" else "names"
+                "${favorite.stroke.token}:$display"
+            })
+            .remove("showFavoriteKeySymbols")
+            .remove("showWindowsKeyboardButton")
+            .putBoolean("showWindowsKeyFavorites", next.showWindowsKeyFavorites)
         if (limited != history) editor.putHistory(limited)
         editor.apply()
         _transcriptHistory.value = limited
@@ -163,6 +173,17 @@ object Prefs {
     private fun read(): Settings {
         val d = Settings()
         val language = sp.getString("language", null) ?: d.language
+        // Older favorites only stored the stroke and shared one display preference.
+        val legacySymbols = sp.getBoolean("showFavoriteKeySymbols", false)
+        val favorites = sp.getString("windowsKeyFavorites", null)?.split(',')?.mapNotNull { entry ->
+            val stroke = WindowsSync.KeyStroke.fromToken(entry.substringBefore(':')) ?: return@mapNotNull null
+            val showSymbols = when (entry.substringAfter(':', "")) {
+                "symbols" -> true
+                "names" -> false
+                else -> legacySymbols
+            }
+            WindowsKeyFavorite(stroke, showSymbols)
+        }?.distinctBy { it.stroke } ?: d.windowsKeyFavorites.map { it.copy(showSymbols = legacySymbols) }
         return Settings(
             output = enumOr(sp.getString("output", null), d.output),
             triggers = sp.getStringSet("triggers", null)
@@ -190,6 +211,8 @@ object Prefs {
             keepScreenOn = sp.getBoolean("keepScreenOn", d.keepScreenOn),
             windowsUndoSeconds = sp.getInt("windowsUndoSeconds", d.windowsUndoSeconds).coerceIn(WINDOWS_UNDO_SECONDS),
             transcriptHistoryLimit = sp.getInt("transcriptHistoryLimit", d.transcriptHistoryLimit).coerceIn(TRANSCRIPT_HISTORY_LIMIT),
+            windowsKeyFavorites = favorites,
+            showWindowsKeyFavorites = sp.getBoolean("showWindowsKeyFavorites", d.showWindowsKeyFavorites),
         )
     }
 

@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Code
@@ -214,7 +215,9 @@ fun Home(
                 Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
             ) {
                 // On short screens the page scrolls, so the transcript's actions stay reachable.
-                val scrollPage = maxHeight < 480.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+                val showFavorites = settings.syncTranscript && settings.showWindowsKeyFavorites
+                val scrollThreshold = if (showFavorites) 536.dp else 480.dp
+                val scrollPage = maxHeight < scrollThreshold * LocalDensity.current.fontScale.coerceAtLeast(1f)
                 Column(if (scrollPage) Modifier.verticalScroll(rememberScrollState()) else Modifier.fillMaxHeight()) {
                     val spaceAboveMic = if (scrollPage) Modifier else Modifier.weight(1f)
                     Column(spaceAboveMic.fillMaxWidth().padding(bottom = 8.dp)) {
@@ -255,6 +258,11 @@ fun Home(
                         manualWindowsInputSending = manualWindowsInputSending,
                         onWindowsKey = actions.pressWindowsKey,
                         onOpenTrackpad = { open(Page.TRACKPAD) },
+                        windowsKeyFavorites = settings.windowsKeyFavorites,
+                        showWindowsKeyFavorites = settings.showWindowsKeyFavorites,
+                        onChangeWindowsKeyFavorites = { change ->
+                            set { it.copy(windowsKeyFavorites = change(it.windowsKeyFavorites)) }
+                        },
                     )
                 }
             }
@@ -430,6 +438,17 @@ private fun AppSettings(
                 count = 1,
                 modifier = listItemMotion(),
             )
+        }
+        item("keyboard favorites header") { SectionHeader(stringResource(R.string.sync_key_favorites), listItemMotion()) }
+        item("keyboard favorites settings") {
+            Group(listOf(
+                switchRow(
+                    Icons.Filled.Keyboard,
+                    stringResource(R.string.sync_key_favorites_show),
+                    stringResource(R.string.sync_key_favorites_show_hint),
+                    settings.showWindowsKeyFavorites,
+                ) { show -> actions.update { it.copy(showWindowsKeyFavorites = show) } },
+            ))
         }
         item("gap") { Spacer(Modifier.size(24.dp)) }
         item("pages") {
