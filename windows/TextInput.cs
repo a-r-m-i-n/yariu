@@ -74,9 +74,10 @@ internal static class TextInput
             },
         };
 
-    public static int Insert(InputMode mode, string value, UndoOffer? undo = null, TranscriptClipboard? clipboard = null)
+    public static int Insert(InputMode mode, string value, UndoOffer? undo = null, TranscriptClipboard? clipboard = null,
+        Guid sender = default)
     {
-        if (mode == InputMode.Undo) return Undo(Guid.Parse(value));
+        if (mode == InputMode.Undo) return Undo(Guid.Parse(value), sender);
         Interlocked.Exchange(ref pendingUndo, null);
 
         // Explicit key presses also target the desktop, task switcher, and menus.
@@ -131,12 +132,13 @@ internal static class TextInput
         return status;
     }
 
-    internal static bool OffersUndo(Guid id) => Volatile.Read(ref pendingUndo)?.Offer.Id == id;
+    internal static bool OffersUndo(Guid id, Guid sender) =>
+        Volatile.Read(ref pendingUndo)?.Offer is { } offer && offer.Id == id && offer.Sender == sender;
 
-    private static int Undo(Guid id)
+    private static int Undo(Guid id, Guid sender)
     {
         PendingUndo? pending = Volatile.Read(ref pendingUndo);
-        if (pending is null || pending.Offer.Id != id ||
+        if (pending is null || pending.Offer.Id != id || pending.Offer.Sender != sender ||
             !ReferenceEquals(Interlocked.CompareExchange(ref pendingUndo, null, pending), pending))
             return 410;
 

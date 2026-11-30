@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dev.silver.burble.R
 import dev.silver.burble.WindowsSync
@@ -60,11 +61,12 @@ import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun WindowsTrackpad(active: Boolean, pairedPc: String?, onBack: () -> Unit) {
+internal fun WindowsTrackpad(active: Boolean, onBack: () -> Unit) {
+    val targets by WindowsSync.targets.collectAsStateWithLifecycle()
     var attempt by remember { mutableIntStateOf(0) }
-    var state by remember(active, pairedPc, attempt) { mutableStateOf<TrackpadState>(TrackpadState.Connecting) }
+    var state by remember(active, targets.revision, attempt) { mutableStateOf<TrackpadState>(TrackpadState.Connecting) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(active, pairedPc, attempt, lifecycle) {
+    LaunchedEffect(active, targets.revision, attempt, lifecycle) {
         if (!active) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             state = TrackpadState.Connecting
@@ -101,7 +103,7 @@ internal fun WindowsTrackpad(active: Boolean, pairedPc: String?, onBack: () -> U
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     textAlign = TextAlign.Center,
                 )
-                if (current is TrackpadState.Failed && pairedPc != null) {
+                if (current is TrackpadState.Failed && targets.active != null) {
                     TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.trackpad_retry)) }
                 }
             }

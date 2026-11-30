@@ -1,6 +1,6 @@
 # Burble for Windows
 
-Burble receives finished transcripts from one paired Android phone over the local network or Bluetooth and pastes them into the focused Windows app. There is no relay or account.
+Burble receives finished transcripts from paired Android phones over the local network or Bluetooth and pastes them into the focused Windows app. There is no relay or account.
 
 ## Build
 
@@ -17,15 +17,15 @@ If you build in WSL, copy the entire published folder to a local Windows drive b
 ## Pair and dictate over the local network
 
 1. Start `Burble.exe`. If Windows Firewall prompts, allow Burble on the **private** network. The receiver prefers TCP port `47371`; if unavailable, Windows assigns a free port that Burble remembers. The pairing window shows the active port.
-2. Burble starts in the Windows notification area with its window hidden. To show **Pair Android phone**, launch `Burble.exe` again, double-click the Burble icon, or choose **Pair Android phone…** from its menu. If startup fails, the window opens and shows the error. If the PC lists multiple network adapters, choose the one on the same network as the phone.
+2. Burble starts in the Windows notification area with its window hidden. Double-click the Burble icon to see **Allowed phones**, then select **Pair Android phone…** to open the separate pairing window. You can also open pairing directly from the tray menu. If the PC lists multiple network adapters, choose the one on the same network as the phone.
 3. On Android, enable **Sync transcript** below **Use Burble Bubble**, open its settings and select **Scan pairing QR code**. Scan the code shown on Windows. The code can be used once and expires after three minutes.
-4. Select **Hide window** and put the cursor in the target app. Dictate and stop on the phone as usual. Burble stays running in the notification area until you select **Exit Burble**.
+4. Close the pairing window and put the cursor in the target app. Dictate and stop on the phone as usual. Burble stays running in the notification area until you select **Exit Burble**.
 
 ## Pair and dictate over Bluetooth
 
 1. Turn on Bluetooth on both devices and pair the phone and PC in their system Bluetooth settings. Start Burble on Windows with Bluetooth enabled.
 2. Open **Pair Android phone…** in Windows Burble and choose **Bluetooth** in the connection list. In Android Burble, open **Sync transcript**, select **Scan pairing QR code**, and scan the code. Allow the nearby devices permission when prompted.
-3. Hide the Burble window and put the cursor in the Windows app. Transcripts, keyboard input, and the trackpad use the selected connection. If you've scanned codes for both connection types from the same PC, you can switch between them in Android's sync settings.
+3. Hide the Burble window and put the cursor in the Windows app. In **Sync transcript**, choose the active PC and its connection. Transcripts, keyboard input, and the trackpad all use that PC. If you've scanned codes for both connection types from the same PC, you can switch between them.
 
 Bluetooth does not require a shared network. The phone still needs internet access for Google's speech recognition.
 
@@ -37,7 +37,7 @@ The transcript is temporarily on the Windows clipboard and is excluded from clip
 
 Where offered, **Undo** sends the editor's Ctrl+Z command. Confirm only if the transcript landed and is still the most recent edit in the same field.
 
-If the PC's network address, port, or Bluetooth adapter changes, scan a fresh code for the affected connection. Pairing another phone replaces the previous pairing. **Forget paired phone** in the Windows menu revokes the credential for both connections.
+If the PC's network address, port, or Bluetooth adapter changes, scan a fresh code for the affected connection. **Allowed phones** shows which connections were paired for each phone. Older pairings may show **Not recorded** until you scan a fresh QR code for each connection you use. Each paired phone can send transcripts, keyboard input, and mouse input. Windows accepts one trackpad connection at a time. Under **Allowed phones**, choose a phone and select **Remove access…** to revoke its access over both connections and end its trackpad session. The other phones remain paired.
 
 The last finished transcript remains copyable on the Android home screen, even when sync is off or delivery fails. A failed delivery shows an error on the phone; Burble doesn't retry it automatically.
 

@@ -37,7 +37,7 @@ internal static class Program
             using var stopping = new CancellationTokenSource();
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
             using var startupDeadline = new System.Windows.Forms.Timer { Interval = 15_000 };
-            using var window = new PairingDialog();
+            using var window = new DevicesWindow();
             using var tray = new Tray(window);
             using var clipboard = new TranscriptClipboard();
             _ = window.Handle;
@@ -51,7 +51,7 @@ internal static class Program
             };
             var activation = ThreadPool.RegisterWaitForSingleObject(openPairing, (_, _) =>
             {
-                try { window.BeginInvoke(tray.ShowPairing); }
+                try { window.BeginInvoke(tray.ShowDevices); }
                 catch (InvalidOperationException) { /* The UI has already shut down. */ }
             }, null, Timeout.Infinite, executeOnlyOnce: false);
             Task receiver = Task.CompletedTask;
@@ -77,7 +77,7 @@ internal static class Program
         }
     }
 
-    private static async Task RunReceiverAsync(Tray tray, PairingDialog window, TranscriptClipboard clipboard,
+    private static async Task RunReceiverAsync(Tray tray, DevicesWindow window, TranscriptClipboard clipboard,
         System.Windows.Forms.Timer startupDeadline, CancellationToken startup, CancellationToken stopping)
     {
         string stage = "load the saved pairing and TLS certificate";
@@ -100,7 +100,7 @@ internal static class Program
             {
                 int port = new Uri(server.Urls.Single()).Port;
                 if (port != preferredPort) File.WriteAllText(portFile, port.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                stage = "show the pairing controls";
+                stage = "show the device controls";
                 await window.InvokeAsync(() =>
                 {
                     startup.ThrowIfCancellationRequested();
@@ -120,12 +120,12 @@ internal static class Program
             {
                 string status = port == 0 ? "Asking Windows for a free TCP port…" : $"Opening TCP port {port}…";
                 await window.InvokeAsync(() => window.SetStatus(status), startup);
-                var candidate = Receiver.Create(pairing, identity, port, (mode, text, undo, stillPaired, canceled) => window.InvokeAsync(() =>
+                var candidate = Receiver.Create(pairing, identity, port, (mode, text, undo, sender, canceled) => window.InvokeAsync(() =>
                 {
                     canceled.ThrowIfCancellationRequested();
-                    if (!stillPaired()) return (403, false);
-                    int status = TextInput.Insert(mode, text, undo, clipboard);
-                    return (status, undo is not null && status == 204 && TextInput.OffersUndo(undo.Id));
+                    if (sender.Revoked.IsCancellationRequested) return (403, false);
+                    int status = TextInput.Insert(mode, text, undo, clipboard, sender.Id);
+                    return (status, undo is not null && status == 204 && TextInput.OffersUndo(undo.Id, sender.Id));
                 }, canceled));
                 try
                 {
@@ -169,7 +169,7 @@ internal static class Program
         }
     }
 
-    private static async Task RunBluetoothAsync(PairingDialog window, int port, CancellationToken stopping)
+    private static async Task RunBluetoothAsync(DevicesWindow window, int port, CancellationToken stopping)
     {
         try
         {

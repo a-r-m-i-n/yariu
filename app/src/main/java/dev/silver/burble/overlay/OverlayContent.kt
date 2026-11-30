@@ -116,6 +116,7 @@ import dev.silver.burble.Dictation.ErrorKind
 import dev.silver.burble.Prefs
 import dev.silver.burble.R
 import dev.silver.burble.message
+import dev.silver.burble.WindowsSync.DeliveryError
 import dev.silver.burble.ui.theme.LocalWallpaperColors
 import dev.silver.burble.ui.theme.Motion
 import kotlinx.coroutines.delay
@@ -129,7 +130,7 @@ internal sealed interface Look {
     /** No field took the words: they're on the clipboard. */
     data object Copied : Look
     /** [canRetry]: the audio is kept; a tap retries it. */
-    data class Failed(val kind: ErrorKind, val canRetry: Boolean = false) : Look
+    data class Failed(val kind: ErrorKind, val canRetry: Boolean = false, val deliveryError: DeliveryError? = null) : Look
 }
 
 internal fun Dictation.State.look(): Look = when (this) {
@@ -141,7 +142,7 @@ internal fun Dictation.State.look(): Look = when (this) {
         Output.IN_APP -> Look.Idle
         else -> Look.Done
     }
-    is Dictation.State.Error -> Look.Failed(kind, canRetry)
+    is Dictation.State.Error -> Look.Failed(kind, canRetry, deliveryError)
 }
 
 /** What the overlay's windows share: [Overlay] sets it, the composables in them read it. */
@@ -665,9 +666,12 @@ internal fun BubbleBody(
                 }
                 if (retry > 0f) {
                     val failed = look as? Look.Failed
-                    Icon(painterResource(R.drawable.bubble_refresh),
-                        failed?.let { stringResource(it.kind.message()) } ?: stringResource(R.string.overlay_retry),
-                        glyph.graphicsLayer { alpha = retry }, ink)
+                    Icon(
+                        painterResource(R.drawable.bubble_refresh),
+                        failed?.deliveryError?.message(LocalContext.current)
+                            ?: failed?.let { stringResource(it.kind.message()) } ?: stringResource(R.string.overlay_retry),
+                        glyph.graphicsLayer { alpha = retry }, ink,
+                    )
                 }
             }
         }
@@ -841,7 +845,7 @@ internal fun ErrorPanel(failed: Look.Failed?, towardsStart: Boolean, onOpenApp: 
                 .padding(12.dp),
         ) {
             Text(
-                stringResource(f.kind.message()),
+                f.deliveryError?.message(LocalContext.current) ?: stringResource(f.kind.message()),
                 color = colors.onSurface,
                 style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading),
                 textAlign = if (towardsStart) TextAlign.End else TextAlign.Start,

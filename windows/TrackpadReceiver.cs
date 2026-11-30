@@ -17,24 +17,24 @@ internal sealed class TrackpadReceiver
     private const int MessageSize = 5;
     private readonly SemaphoreSlim connection = new(1, 1);
 
-    public async Task Receive(HttpContext context, Func<bool> isPaired, CancellationToken stopping)
+    public async Task Receive(HttpContext context, CancellationToken revoked, CancellationToken stopping)
     {
-        if (!isPaired()) { context.Response.StatusCode = 403; return; }
+        if (revoked.IsCancellationRequested) { context.Response.StatusCode = 403; return; }
         if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = 400; return; }
         if (!connection.Wait(0)) { context.Response.StatusCode = 409; return; }
 
         try
         {
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping, revoked);
             using var pinch = TouchpadPinch.TryCreate();
             context.Response.Headers["Burble-Native-Pinch"] = pinch is null ? "unavailable" : "supported";
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
-            await Run(socket, isPaired, pinch, lifetime.Token);
+            await Run(socket, revoked, pinch, lifetime.Token);
         }
         finally { connection.Release(); }
     }
 
-    private static async Task Run(WebSocket socket, Func<bool> isPaired, TouchpadPinch? pinch, CancellationToken lifetime)
+    private static async Task Run(WebSocket socket, CancellationToken revoked, TouchpadPinch? pinch, CancellationToken lifetime)
     {
         bool leftHeld = false, rightHeld = false;
         var message = new byte[MessageSize + 1];
@@ -54,7 +54,7 @@ internal sealed class TrackpadReceiver
                 } while (frame.MessageType == WebSocketMessageType.Binary && size <= MessageSize && !frame.EndOfMessage);
 
                 if (frame.MessageType == WebSocketMessageType.Close) break;
-                if (!isPaired())
+                if (revoked.IsCancellationRequested)
                 {
                     close = WebSocketCloseStatus.PolicyViolation;
                     break;

@@ -57,6 +57,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -72,6 +73,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.silver.burble.Dictation
 import dev.silver.burble.Dictation.ReleaseAction
 import dev.silver.burble.R
+import dev.silver.burble.WindowsSync.DeliveryError
 import dev.silver.burble.WindowsSync.KeyStroke
 import dev.silver.burble.message
 
@@ -82,7 +84,7 @@ internal fun Transcript(
     onResend: (String) -> Unit,
     resendEnabled: Boolean,
     modifier: Modifier = Modifier,
-    syncError: Dictation.ErrorKind? = null,
+    syncError: DeliveryError? = null,
 ) {
     var confirmResend by remember(transcript, resendEnabled) { mutableStateOf(false) }
     Card(modifier.fillMaxWidth()) {
@@ -99,7 +101,7 @@ internal fun Transcript(
                 ) {
                     if (syncError != null) {
                         Text(
-                            stringResource(syncError.message()),
+                            syncError.message(LocalContext.current),
                             Modifier.padding(bottom = 8.dp),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium,
@@ -153,7 +155,7 @@ internal fun PushToTalk(
     onDiscard: () -> Unit,
     onFinishWithEnter: () -> Unit,
     modifier: Modifier = Modifier,
-    syncError: Dictation.ErrorKind? = null,
+    syncError: DeliveryError? = null,
     syncEnabled: Boolean = false,
     manualWindowsInputSending: Boolean = false,
     onWindowsKey: (KeyStroke) -> Unit = {},
@@ -167,9 +169,10 @@ internal fun PushToTalk(
         else -> R.string.push_to_talk
     }
     val status = when (dictation) {
-        Dictation.State.Listening -> R.string.mic_listening
-        Dictation.State.Finishing -> R.string.mic_finishing
-        is Dictation.State.Error -> if (dictation.kind == syncError) null else dictation.kind.message()
+        Dictation.State.Listening -> stringResource(R.string.mic_listening)
+        Dictation.State.Finishing -> stringResource(R.string.mic_finishing)
+        is Dictation.State.Error -> if (dictation.kind == syncError?.kind) null
+            else dictation.deliveryError?.message(LocalContext.current) ?: stringResource(dictation.kind.message())
         else -> null
     }
     val actionText = stringResource(action)
@@ -206,7 +209,7 @@ internal fun PushToTalk(
     ) {
         if (status != null) {
             Text(
-                stringResource(status),
+                status,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,

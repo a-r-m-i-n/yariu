@@ -4,13 +4,13 @@ namespace Burble.Windows;
 
 internal sealed class Tray : ApplicationContext
 {
-    private readonly PairingDialog window;
+    private readonly DevicesWindow window;
     private readonly NotifyIcon icon;
     private readonly ContextMenuStrip menu;
     private Pairing? pairing;
     private bool exiting;
 
-    public Tray(PairingDialog window)
+    public Tray(DevicesWindow window)
     {
         this.window = window;
         // Application.Run would show the window automatically if it were the MainForm.
@@ -19,23 +19,32 @@ internal sealed class Tray : ApplicationContext
         {
             if (exiting || pairing == null || args.CloseReason != CloseReason.UserClosing) return;
             args.Cancel = true;
+            window.ClosePairing();
             window.Hide();
         };
-        window.ExitRequested += (_, _) => ExitBurble();
 
         menu = new ContextMenuStrip();
         var status = new ToolStripMenuItem { Enabled = false };
-        var forget = new ToolStripMenuItem("Forget paired phone", null, (_, _) => ForgetPhone());
         menu.Items.Add(status);
-        menu.Items.Add("Pair Android phone…", null, (_, _) => ShowPairing());
-        menu.Items.Add(forget);
+        var pair = new ToolStripMenuItem("Pair Android phone…", null, (_, _) =>
+        {
+            ShowDevices();
+            window.ShowPairing();
+        });
+        menu.Items.Add("Allowed phones…", null, (_, _) => ShowDevices());
+        menu.Items.Add(pair);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit Burble", null, (_, _) => ExitBurble());
         menu.Opening += (_, _) =>
         {
-            forget.Enabled = pairing?.HasPhone == true;
-            status.Text = pairing == null ? "Receiver unavailable"
-                : forget.Enabled ? "Phone paired" : "No phone paired";
+            pair.Enabled = pairing != null;
+            status.Text = pairing?.Phones.Length switch
+            {
+                null => "Receiver unavailable",
+                0 => "No phone paired",
+                1 => "1 phone paired",
+                int count => $"{count} phones paired",
+            };
         };
         icon = new NotifyIcon
         {
@@ -43,7 +52,7 @@ internal sealed class Tray : ApplicationContext
             ContextMenuStrip = menu,
             Text = "Burble",
         };
-        icon.DoubleClick += (_, _) => ShowPairing();
+        icon.DoubleClick += (_, _) => ShowDevices();
     }
 
     public void ShowIcon() => icon.Visible = true;
@@ -58,10 +67,10 @@ internal sealed class Tray : ApplicationContext
     {
         pairing = null;
         window.StartupFailed(message);
-        ShowPairing();
+        ShowDevices();
     }
 
-    public void ShowPairing()
+    public void ShowDevices()
     {
         if (!window.Visible) window.Show();
         if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
@@ -71,23 +80,8 @@ internal sealed class Tray : ApplicationContext
     private void ExitBurble()
     {
         exiting = true;
+        window.ClosePairing();
         window.Close();
-    }
-
-    private void ForgetPhone()
-    {
-        if (pairing == null || MessageBox.Show("Stop accepting transcripts from the paired phone?", "Burble",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        try
-        {
-            pairing.ForgetPhone();
-            window.PairingForgotten();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            MessageBox.Show($"Could not remove the pairing.\n\n{error.Message}", "Burble",
-                MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
     }
 
     protected override void Dispose(bool disposing)

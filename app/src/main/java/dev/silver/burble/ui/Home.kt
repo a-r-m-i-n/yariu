@@ -140,7 +140,7 @@ fun Home(
     dictation: Dictation.State = Dictation.State.Idle,
     transcript: String? = null,
     pairedPc: String? = null,
-    syncError: Dictation.ErrorKind? = null,
+    syncError: WindowsSync.DeliveryError? = null,
     manualWindowsInputSending: Boolean = false,
 ) {
     var stack by rememberSaveable(stateSaver = PagesSaver) { mutableStateOf(listOf(Page.HOME) + pages) }
@@ -253,10 +253,9 @@ fun Home(
         when (p) {
             Page.HOME -> HomeMain()
             Page.BUBBLE_SETTINGS -> AppSettings(settings, access, actions, version, open, setKeepScreenOn, onBack = close(p))
-            Page.SYNC -> SyncSettings(pairedPc, onBack = close(p))
+            Page.SYNC -> SyncSettings(onBack = close(p))
             Page.TRACKPAD -> WindowsTrackpad(
                 active = stack.last() == p && settings.syncTranscript,
-                pairedPc = pairedPc,
                 onBack = close(p),
             )
             Page.ADVANCED -> Advanced(settings, keyboard, actions, onLanguages = { open(Page.LANGUAGES) }, onBack = close(p))

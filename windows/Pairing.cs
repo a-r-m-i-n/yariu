@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace Burble.Windows;
@@ -9,23 +10,68 @@ internal sealed class Pairing
 {
     public enum OfferStatus { None, Active, Redeemed, Expired }
 
+    [Flags]
+    public enum Links { None = 0, LocalNetwork = 1, Bluetooth = 2 }
+
+    public sealed record PhoneInfo(Guid Id, string Name, Links Connections, bool Legacy);
+
+    internal sealed class Phone
+    {
+        private readonly CancellationTokenSource revocation = new();
+
+        public Phone(Guid id)
+        {
+            Id = id;
+            Revoked = revocation.Token;
+        }
+
+        public Guid Id { get; }
+        public CancellationToken Revoked { get; }
+
+        public void Revoke() => revocation.Cancel();
+    }
+
+    private sealed record SavedPhone(Guid Id, string Name, string Hash, Links Connections = Links.None, bool Legacy = true);
+    private sealed record Credential(Phone Phone, string Name, Links Connections, byte[] Hash, bool Legacy);
+
     private static readonly TimeSpan OfferLifetime = TimeSpan.FromMinutes(3);
     private readonly Lock gate = new();
-    private readonly string phoneFile;
-    private byte[]? phoneHash;
+    private readonly string phonesFile;
+    private Credential[] phones;
     private byte[]? offerHash;
+    private Links offerLink;
     private long offerStartedAt;
     private bool offerRedeemed;
 
     public Pairing(string directory)
     {
-        phoneFile = Path.Combine(directory, "phone.sha256");
-        phoneHash = ReadPhoneHash(phoneFile);
+        phonesFile = Path.Combine(directory, "phones.json");
+        string legacyFile = Path.Combine(directory, "phone.sha256");
+        if (File.Exists(phonesFile))
+        {
+            phones = ReadPhones(phonesFile);
+        }
+        else if (File.Exists(legacyFile))
+        {
+            byte[] hash = File.ReadAllBytes(legacyFile);
+            if (hash.Length != 32) throw new IOException("Burble’s saved pairing is damaged.");
+            phones = [new Credential(new Phone(Guid.NewGuid()), "Previously paired phone", Links.None, hash, Legacy: true)];
+            SavePhones(phones);
+        }
+        else
+        {
+            phones = [];
+        }
+        if (File.Exists(legacyFile)) File.Delete(legacyFile);
     }
 
-    public bool HasPhone
+    public PhoneInfo[] Phones
     {
-        get { lock (gate) return phoneHash is not null; }
+        get
+        {
+            lock (gate) return phones.Select(entry =>
+                new PhoneInfo(entry.Phone.Id, entry.Name, entry.Connections, entry.Legacy)).ToArray();
+        }
     }
 
     public OfferStatus Status
@@ -42,17 +88,18 @@ internal sealed class Pairing
     }
 
     public string CreateOffer(IPAddress address, int port, X509Certificate2 identity) =>
-        CreateOffer($"ip={address}&port={port}", identity);
+        CreateOffer($"ip={address}&port={port}", identity, Links.LocalNetwork);
 
     public string CreateBluetoothOffer(string address, X509Certificate2 identity) =>
-        CreateOffer($"bt={Uri.EscapeDataString(address)}", identity);
+        CreateOffer($"bt={Uri.EscapeDataString(address)}", identity, Links.Bluetooth);
 
-    private string CreateOffer(string endpoint, X509Certificate2 identity)
+    private string CreateOffer(string endpoint, X509Certificate2 identity, Links connection)
     {
         string code = NewSecret();
         lock (gate)
         {
             offerHash = Hash(code);
+            offerLink = connection;
             offerStartedAt = Environment.TickCount64;
             offerRedeemed = false;
         }
@@ -62,25 +109,35 @@ internal sealed class Pairing
         return $"burble://pair/v1?{endpoint}&name={name}&pin={pin}&code={code}";
     }
 
-    public string? RedeemOffer(string code)
+    public string? RedeemOffer(string code, string existingKey, string name)
     {
         lock (gate)
         {
             if (!OfferIsActive() || !Matches(offerHash, code)) return null;
 
-            string key = NewSecret();
-            byte[] hash = Hash(key);
-            WriteAtomically(phoneFile, hash);
-            phoneHash = hash;
+            var existing = FindCredential(existingKey);
+            string key = existing is null ? NewSecret() : existingKey;
+            string phoneName = ReadName(name) ?? existing?.Name ?? "Android phone";
+            if (existing is null)
+            {
+                var next = new Credential(new Phone(Guid.NewGuid()), phoneName, offerLink, Hash(key), Legacy: false);
+                SavePhones([.. phones, next]);
+            }
+            else if (existing.Name != phoneName || !existing.Connections.HasFlag(offerLink))
+            {
+                // Keep the credential and its revocation token when refreshing a connection.
+                var updated = existing with { Name = phoneName, Connections = existing.Connections | offerLink };
+                SavePhones(phones.Select(entry => entry == existing ? updated : entry).ToArray());
+            }
             offerHash = null;
             offerRedeemed = true;
             return key;
         }
     }
 
-    public bool IsAuthorized(string key)
+    public Phone? Authorize(string key)
     {
-        lock (gate) return Matches(phoneHash, key);
+        lock (gate) return FindCredential(key)?.Phone;
     }
 
     public void CancelOffer()
@@ -92,14 +149,14 @@ internal sealed class Pairing
         }
     }
 
-    public void ForgetPhone()
+    public void ForgetPhone(Guid id)
     {
         lock (gate)
         {
-            File.Delete(phoneFile);
-            phoneHash = null;
-            offerHash = null;
-            offerRedeemed = false;
+            var removed = phones.FirstOrDefault(entry => entry.Phone.Id == id);
+            if (removed is null) return;
+            SavePhones(phones.Where(entry => entry != removed).ToArray());
+            removed.Phone.Revoke();
         }
     }
 
@@ -113,12 +170,37 @@ internal sealed class Pairing
     private static bool Matches(byte[]? hash, string secret) =>
         hash is not null && secret.Length == 43 && CryptographicOperations.FixedTimeEquals(hash, Hash(secret));
 
-    private static byte[]? ReadPhoneHash(string path)
+    private Credential? FindCredential(string key)
     {
-        if (!File.Exists(path)) return null;
-        byte[] bytes = File.ReadAllBytes(path);
-        if (bytes.Length != 32) throw new IOException("Burble’s saved pairing is damaged.");
-        return bytes;
+        if (key.Length != 43) return null;
+        byte[] hash = Hash(key);
+        return phones.FirstOrDefault(entry => CryptographicOperations.FixedTimeEquals(entry.Hash, hash));
+    }
+
+    private static string? ReadName(string encoded)
+    {
+        if (encoded.Length > 768) return null;
+        string name = Uri.UnescapeDataString(encoded).Trim();
+        return name.Length is > 0 and <= 64 && !name.Any(char.IsControl) ? name : null;
+    }
+
+    private static Credential[] ReadPhones(string path)
+    {
+        var saved = JsonSerializer.Deserialize<SavedPhone[]>(File.ReadAllBytes(path));
+        if (saved is null || saved.Any(entry => entry is null || entry.Id == Guid.Empty ||
+            string.IsNullOrWhiteSpace(entry.Name) || entry.Hash is not { Length: 64 }) ||
+            saved.Select(entry => entry.Id).Distinct().Count() != saved.Length)
+            throw new IOException("Burble’s saved pairings are damaged.");
+        return saved.Select(entry => new Credential(
+            new Phone(entry.Id), entry.Name, entry.Connections, Convert.FromHexString(entry.Hash), entry.Legacy)).ToArray();
+    }
+
+    private void SavePhones(Credential[] list)
+    {
+        var saved = list.Select(entry => new SavedPhone(
+            entry.Phone.Id, entry.Name, Convert.ToHexString(entry.Hash), entry.Connections, entry.Legacy)).ToArray();
+        WriteAtomically(phonesFile, JsonSerializer.SerializeToUtf8Bytes(saved));
+        phones = list;
     }
 
     public static X509Certificate2 LoadIdentity(string directory)

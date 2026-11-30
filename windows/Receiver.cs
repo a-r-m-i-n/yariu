@@ -15,7 +15,7 @@ namespace Burble.Windows;
 
 internal enum InputMode { Transcript, Undo, Enter, ShiftEnter, CtrlEnter, ShiftCtrlEnter, Shortcut }
 
-internal record UndoOffer(Guid Id, int Count, int Seconds);
+internal record UndoOffer(Guid Id, Guid Sender, int Count, int Seconds);
 
 internal static class Receiver
 {
@@ -26,7 +26,7 @@ internal static class Receiver
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     public static WebApplication Create(Pairing pairing, X509Certificate2 identity, int port,
-        Func<InputMode, string, UndoOffer?, Func<bool>, CancellationToken, Task<(int Status, bool UndoAvailable)>> insert)
+        Func<InputMode, string, UndoOffer?, Pairing.Phone, CancellationToken, Task<(int Status, bool UndoAvailable)>> insert)
     {
         // Use only the explicit local endpoint, without web-host defaults such as
         // appsettings watchers or discovery of certificates in the Windows store.
@@ -57,13 +57,15 @@ internal static class Receiver
         var trackpad = new TrackpadReceiver();
         app.Map("/v1/trackpad", async (HttpContext context) =>
         {
-            string key = Bearer(context.Request);
-            await trackpad.Receive(context, () => pairing.IsAuthorized(key), app.Lifetime.ApplicationStopping);
+            var sender = pairing.Authorize(Bearer(context.Request));
+            if (sender is null) { context.Response.StatusCode = 403; return; }
+            await trackpad.Receive(context, sender.Revoked, app.Lifetime.ApplicationStopping);
         });
         app.MapPost("/v1/pair", (HttpRequest request) =>
         {
             if (request.ContentLength != 0) return Results.BadRequest();
-            string? key = pairing.RedeemOffer(Bearer(request));
+            string? key = pairing.RedeemOffer(Bearer(request), request.Headers["Burble-Existing-Key"].ToString(),
+                request.Headers["Burble-Sender-Name"].ToString());
             request.HttpContext.Response.Headers.CacheControl = "no-store";
             return key is null ? Results.StatusCode(403) : Results.Text(key, "text/plain", Utf8);
         });
@@ -72,16 +74,16 @@ internal static class Receiver
         app.MapPost("/v1/terminal-paste", ReceiveTranscript);
         app.MapPost("/v1/undo/{id:guid}", async (HttpRequest request, Guid id, CancellationToken canceled) =>
         {
-            string key = Bearer(request);
-            if (!pairing.IsAuthorized(key)) return Results.StatusCode(403);
+            var sender = pairing.Authorize(Bearer(request));
+            if (sender is null) return Results.StatusCode(403);
             if (request.ContentLength != 0) return Results.BadRequest();
-            var result = await insert(InputMode.Undo, id.ToString(), null, () => pairing.IsAuthorized(key), canceled);
+            var result = await insert(InputMode.Undo, id.ToString(), null, sender, canceled);
             return Results.StatusCode(result.Status);
         });
         app.MapPost("/v1/enter/{combination?}", async (HttpRequest request, string? combination, CancellationToken canceled) =>
         {
-            string key = Bearer(request);
-            if (!pairing.IsAuthorized(key)) return Results.StatusCode(403);
+            var sender = pairing.Authorize(Bearer(request));
+            if (sender is null) return Results.StatusCode(403);
             if (request.ContentLength != 0) return Results.BadRequest();
             InputMode? mode = combination switch
             {
@@ -92,23 +94,23 @@ internal static class Receiver
                 _ => null,
             };
             if (mode is null) return Results.NotFound();
-            var result = await insert(mode.Value, "", null, () => pairing.IsAuthorized(key), canceled);
+            var result = await insert(mode.Value, "", null, sender, canceled);
             return Results.StatusCode(result.Status);
         });
         app.MapPost("/v1/keys/{shortcut}", async (HttpRequest request, string shortcut, CancellationToken canceled) =>
         {
-            string key = Bearer(request);
-            if (!pairing.IsAuthorized(key)) return Results.StatusCode(403);
+            var sender = pairing.Authorize(Bearer(request));
+            if (sender is null) return Results.StatusCode(403);
             if (request.ContentLength != 0) return Results.BadRequest();
-            var result = await insert(InputMode.Shortcut, shortcut, null, () => pairing.IsAuthorized(key), canceled);
+            var result = await insert(InputMode.Shortcut, shortcut, null, sender, canceled);
             return Results.StatusCode(result.Status);
         });
         return app;
 
         async Task<IResult> ReceiveTranscript(HttpRequest request, CancellationToken canceled)
         {
-            string key = Bearer(request);
-            if (!pairing.IsAuthorized(key)) return Results.StatusCode(403);
+            var sender = pairing.Authorize(Bearer(request));
+            if (sender is null) return Results.StatusCode(403);
             if (request.ContentLength is > MaxTranscriptBytes) return Results.StatusCode(413);
             if (request.ContentLength is not > 0) return Results.BadRequest();
 
@@ -123,11 +125,11 @@ internal static class Receiver
             {
                 int seconds = int.TryParse(request.Query["undoSeconds"].ToString(), NumberStyles.None,
                     CultureInfo.InvariantCulture, out int requested) ? Math.Clamp(requested, 1, MaxUndoSeconds) : DefaultUndoSeconds;
-                undo = new UndoOffer(id, new StringInfo(text).LengthInTextElements, seconds);
+                undo = new UndoOffer(id, sender.Id, new StringInfo(text).LengthInTextElements, seconds);
             }
 
             // Recheck authorization on the UI thread, immediately before typing.
-            var result = await insert(InputMode.Transcript, text, undo, () => pairing.IsAuthorized(key), canceled);
+            var result = await insert(InputMode.Transcript, text, undo, sender, canceled);
             if (result.UndoAvailable && undo is not null)
             {
                 request.HttpContext.Response.Headers["Burble-Undo-Count"] = undo.Count.ToString(CultureInfo.InvariantCulture);

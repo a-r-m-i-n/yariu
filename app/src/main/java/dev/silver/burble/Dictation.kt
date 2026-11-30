@@ -43,13 +43,14 @@ object Dictation {
              * or a rejection may pass, and its words are kept. Its label still goes after 4 s.
              */
             val canRetry: Boolean = false,
+            val deliveryError: WindowsSync.DeliveryError? = null,
         ) : State
     }
 
     /** [UNSENT]: audio a stopped process left behind ([recover]). */
     enum class ErrorKind {
         NO_MIC, NOTHING_HEARD, QUOTA, REJECTED, NETWORK, OTHER, UNSENT,
-        WINDOWS_UNPAIRED, WINDOWS_OFFLINE, WINDOWS_NO_CONFIRMATION, WINDOWS_IDENTITY_CHANGED,
+        WINDOWS_UNPAIRED, WINDOWS_TARGET_CHANGED, WINDOWS_OFFLINE, WINDOWS_NO_CONFIRMATION, WINDOWS_IDENTITY_CHANGED,
         WINDOWS_BLUETOOTH_PERMISSION, WINDOWS_BLUETOOTH_OFF, WINDOWS_BLUETOOTH_OFFLINE,
         WINDOWS_NO_TARGET, WINDOWS_TOO_LONG, WINDOWS_UNSUPPORTED_TEXT, WINDOWS_INPUT_FAILED, WINDOWS_FAILED,
         WINDOWS_INVALID_QR, WINDOWS_UPDATE_REQUIRED, WINDOWS_CLIPBOARD_BUSY, WINDOWS_FOLLOWUP_ENTER_FAILED,
@@ -65,7 +66,7 @@ object Dictation {
     /** Only the latest transcript is kept, even if an output fails or the process restarts. */
     private val _transcript = MutableStateFlow<String?>(null)
     val transcript: StateFlow<String?> = _transcript.asStateFlow()
-    private val _syncError = MutableStateFlow<ErrorKind?>(null)
+    private val _syncError = MutableStateFlow<WindowsSync.DeliveryError?>(null)
     val syncError = _syncError.asStateFlow()
     private val _manualWindowsInputSending = MutableStateFlow(false)
     val manualWindowsInputSending = _manualWindowsInputSending.asStateFlow()
@@ -80,10 +81,11 @@ object Dictation {
         _transcript.value = Prefs.latestTranscript()
     }
 
-    /** Turning sync off or forgetting the PC cancels current and queued input. */
+    /** Turning sync off or changing the active connection cancels current and queued input. */
     fun stopWindowsDelivery() {
         clearWindowsUndo()
         enterAfterTranscript = null
+        _syncError.value = null
         val sending = sendingToWindows ?: return
         sendingToWindows = null
         sending.cancel()
@@ -119,7 +121,7 @@ object Dictation {
     }
 
     fun resendTranscript(context: Context, text: String) {
-        if (!canSendWindowsInput() || WindowsSync.pairedPc.value == null || text != _transcript.value) return
+        if (!canSendWindowsInput() || WindowsSync.targets.value.active == null || text != _transcript.value) return
         clearWindowsUndo()
         val app = context.applicationContext
         sendManualWindowsInput {
@@ -152,7 +154,7 @@ object Dictation {
         _windowsUndo.value = null
     }
 
-    private fun sendManualWindowsInput(send: suspend () -> ErrorKind?) {
+    private fun sendManualWindowsInput(send: suspend () -> WindowsSync.DeliveryError?) {
         _manualWindowsInputSending.value = true
         sendingToWindows = syncScope.launch {
             try {
@@ -179,6 +181,7 @@ object Dictation {
 
     private var session: DictationSession? = null
     private var enterAfterTranscript: DictationSession? = null
+    private var windowsRevision = 0L
     private class Hold(val session: DictationSession) {
         var result: Result<String>? = null
     }
@@ -240,6 +243,8 @@ object Dictation {
         levelOverride = null
         debug = app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         val settings = Prefs.settings.value
+        val windows = WindowsSync.targets.value
+        windowsRevision = windows.revision
         // Read now, before the keyboard hides: the one the user is typing with says the language.
         val languages = if (settings.languagesFromKeyboard) KeyboardLanguages.read(app) else settings.languages
         val request = S3Request(
@@ -249,7 +254,7 @@ object Dictation {
             triggerApp = target?.packageName?.takeIf { !settings.syncTranscript && it != app.packageName },
         )
         val dir = File(pendingDir(app), System.currentTimeMillis().toString())
-        saveRequest(dir, request)
+        saveRequest(dir, request, windows.activeId)
         if (inApp) rememberInApp(dir)
         lateinit var s: DictationSession
         s = DictationSession(
@@ -341,7 +346,7 @@ object Dictation {
         if (session != null || _state.value != State.Idle) return
         val dirs = pendingDir(app).listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }
         for (dir in dirs) {
-            val request = loadRequest(dir)
+            val (request, savedWindowsTarget) = loadRequest(dir)
             lateinit var s: DictationSession
             val found = DictationSession.recover(dir,
                 newRecognizer = { onDone -> DebugAudio.recognizer(app, onDone) ?: S3Stream(request, onDone) },
@@ -353,6 +358,10 @@ object Dictation {
             s = found
             session = s
             target = null
+            val windows = WindowsSync.targets.value
+            windowsRevision = if (savedWindowsTarget == null || savedWindowsTarget == windows.activeId.orEmpty()) {
+                windows.revision
+            } else -1
             _inApp.value = File(dir, IN_APP).isFile
             Log.i(TAG, "recovered an unsent dictation")
             _state.value = State.Error(ErrorKind.UNSENT, canRetry = true)
@@ -417,6 +426,7 @@ object Dictation {
         if (_state.value != State.Listening) target = InsertionService.instance?.captureTarget()
         session?.cancel()
         session = null
+        windowsRevision = WindowsSync.targets.value.revision
         _level.value = 0f
         _state.value = State.Finishing
         main.postDelayed({ finish(context.applicationContext, null, Result.success(text)) }, afterMs)
@@ -450,6 +460,12 @@ object Dictation {
                 _state.value = done
             }
             when {
+                Prefs.settings.value.syncTranscript && windowsRevision != WindowsSync.targets.value.revision -> {
+                    dropSession()
+                    val error = ErrorKind.WINDOWS_TARGET_CHANGED
+                    _syncError.value = WindowsSync.DeliveryError(error)
+                    _state.value = State.Error(error)
+                }
                 Prefs.settings.value.syncTranscript -> sendToWindows(context, text, sendEnter)
                 _inApp.value -> complete(State.Done(text, Output.IN_APP))
                 else -> deliver(context, text, into, current, complete)
@@ -480,14 +496,14 @@ object Dictation {
             val error = delivery.error
             sendingToWindows = null
             _syncError.value = error
-            if (error == null || error == ErrorKind.WINDOWS_FOLLOWUP_ENTER_FAILED) {
+            if (error == null || error.kind == ErrorKind.WINDOWS_FOLLOWUP_ENTER_FAILED) {
                 _state.value = State.Done(text, Output.WINDOWS)
                 offerWindowsUndo(delivery.undo)
             } else {
-                _state.value = State.Error(error)
+                _state.value = State.Error(error.kind, deliveryError = error)
             }
             if (error != null && !_inApp.value && (!Prefs.settings.value.bubbleOn || InsertionService.instance == null)) {
-                Toast.makeText(context, error.message(), Toast.LENGTH_LONG).show()
+                Toast.makeText(context, error.message(context), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -578,25 +594,27 @@ object Dictation {
     }
 
     /** What [recover] needs to send the audio again as it was first sent. */
-    private fun saveRequest(dir: File, r: S3Request) {
+    private fun saveRequest(dir: File, r: S3Request, windowsTarget: String?) {
         dir.mkdirs()
         val p = Properties()
         p["language"] = r.language
         p["extraLanguages"] = r.extraLanguages.joinToString(",")
+        p["windowsTarget"] = windowsTarget.orEmpty()
         r.triggerApp?.let { p["triggerApp"] = it }
         runCatching { File(dir, REQUEST).outputStream().use { p.store(it, null) } }
             .onFailure { Log.w(TAG, "couldn't save the request", it) }
     }
 
-    private fun loadRequest(dir: File): S3Request {
+    private fun loadRequest(dir: File): Pair<S3Request, String?> {
         val p = Properties()
         runCatching { File(dir, REQUEST).inputStream().use(p::load) }
-        val language = p.getProperty("language") ?: return S3Request(language = Locale.getDefault().toLanguageTag())
-        return S3Request(
+        val language = p.getProperty("language") ?: Locale.getDefault().toLanguageTag()
+        val request = S3Request(
             language = language,
             extraLanguages = p.getProperty("extraLanguages").orEmpty().split(',').filter { it.isNotBlank() },
             triggerApp = p.getProperty("triggerApp"),
         )
+        return request to p.getProperty("windowsTarget")
     }
 
     private const val REQUEST = "request.properties"
@@ -620,6 +638,7 @@ internal fun Dictation.ErrorKind.message() = when (this) {
     Dictation.ErrorKind.OTHER -> R.string.overlay_panel_other
     Dictation.ErrorKind.UNSENT -> R.string.overlay_panel_unsent
     Dictation.ErrorKind.WINDOWS_UNPAIRED -> R.string.sync_unpaired
+    Dictation.ErrorKind.WINDOWS_TARGET_CHANGED -> R.string.sync_target_changed
     Dictation.ErrorKind.WINDOWS_OFFLINE -> R.string.sync_offline
     Dictation.ErrorKind.WINDOWS_BLUETOOTH_PERMISSION -> R.string.sync_bluetooth_permission
     Dictation.ErrorKind.WINDOWS_BLUETOOTH_OFF -> R.string.sync_bluetooth_off

@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.stringResource
@@ -66,10 +67,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import dev.silver.burble.Dictation
 import dev.silver.burble.R
+import dev.silver.burble.WindowsSync.DeliveryError
 import dev.silver.burble.WindowsSync.KeyStroke
-import dev.silver.burble.message
 import kotlinx.coroutines.delay
 
 private val keycapShape = RoundedCornerShape(8.dp)
@@ -94,7 +94,7 @@ private val tabCombinations = listOf(
 internal fun WindowsKeyboardButton(
     available: Boolean,
     sending: Boolean,
-    syncError: Dictation.ErrorKind?,
+    syncError: DeliveryError?,
     onKey: (KeyStroke) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -139,7 +139,7 @@ internal fun WindowsKeyboardButton(
                         ) {
                             if (syncError != null && !sending) {
                                 Text(
-                                    stringResource(syncError.message()),
+                                    syncError.message(LocalContext.current),
                                     modifier = Modifier.padding(bottom = 12.dp)
                                         .semantics { liveRegion = LiveRegionMode.Polite },
                                     color = MaterialTheme.colorScheme.error,

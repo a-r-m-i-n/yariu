@@ -2,7 +2,12 @@ package dev.silver.burble
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -12,6 +17,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
@@ -25,6 +31,9 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 import java.io.IOException
 import java.net.Proxy
 import java.nio.ByteBuffer
@@ -40,7 +49,7 @@ import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.X509TrustManager
 import kotlin.coroutines.resume
 
-/** One paired Windows receiver. The QR code authenticates its certificate and expires on the PC. */
+/** The QR code authenticates a Windows receiver's certificate and expires on the PC. */
 object WindowsSync {
     internal enum class TrackpadEvent(val code: Int) {
         HEARTBEAT(0), MOVE(1), WHEEL(2), LEFT_DOWN(3), LEFT_UP(4), RIGHT_DOWN(5), RIGHT_UP(6),
@@ -50,10 +59,15 @@ object WindowsSync {
 
     internal sealed interface TrackpadState {
         data object Connecting : TrackpadState
-        data class Failed(val message: Int) : TrackpadState
+        data class Failed(val message: Int, val canFallback: Boolean = false) : TrackpadState
 
-        class Connected(private val socket: WebSocket, val pinchError: Int? = null) : TrackpadState {
+        class Connected(
+            private val socket: WebSocket,
+            val pinchError: Int? = null,
+            private val isCurrent: () -> Boolean,
+        ) : TrackpadState {
             fun send(event: TrackpadEvent, x: Int = 0, y: Int = 0) {
+                if (!isCurrent()) return
                 // Don't replay a backlog of pointer input over a stalled connection.
                 if (socket.queueSize() > 512) {
                     socket.cancel()
@@ -87,9 +101,18 @@ object WindowsSync {
         ALT_TAB("keys/alt-tab"),
     }
 
-    internal enum class Transport { NETWORK, BLUETOOTH }
+    enum class Transport(val label: Int) {
+        NETWORK(R.string.sync_transport_network),
+        BLUETOOTH(R.string.sync_transport_bluetooth),
+    }
 
-    internal data class Connections(val selected: Transport, val network: Boolean, val bluetooth: Boolean)
+    internal enum class Mode { NETWORK, BLUETOOTH, AUTO }
+
+    internal data class Connections(val selected: Mode, val network: Boolean, val bluetooth: Boolean)
+    internal data class Target(val id: String, val name: String, val address: String, val connections: Connections)
+    internal data class Targets(val saved: List<Target> = emptyList(), val activeId: String? = null, val revision: Long = 0) {
+        val active get() = saved.firstOrNull { it.id == activeId }
+    }
 
     private const val PORT = 47371
     private const val MAX_BYTES = 64 * 1024
@@ -106,56 +129,100 @@ object WindowsSync {
         val name: String,
         val fingerprint: String,
         val secret: String,
-        val transport: Transport,
-    )
+        val mode: Mode,
+    ) {
+        fun supports(mode: Mode) = when (mode) {
+            Mode.NETWORK -> network != null
+            Mode.BLUETOOTH -> bluetooth != null
+            Mode.AUTO -> network != null && bluetooth != null
+        }
+    }
+
+    private data class Route(val transport: Transport, val wifi: Network? = null)
 
     private lateinit var context: Context
+    private lateinit var connectivity: ConnectivityManager
+    private val wifiNetworks = MutableStateFlow<List<Network>>(emptyList())
     private lateinit var preferences: SharedPreferences
     @Volatile
     private var receiver: Receiver? = null
-    private val _pairedPc = MutableStateFlow<String?>(null)
-    val pairedPc = _pairedPc.asStateFlow()
-    private val _connections = MutableStateFlow<Connections?>(null)
-    internal val connections = _connections.asStateFlow()
+    private var receivers: List<Receiver> = emptyList()
+    private val _targets = MutableStateFlow(Targets())
+    internal val targets = _targets.asStateFlow()
 
     fun init(context: Context) {
         this.context = context.applicationContext
+        connectivity = this.context.getSystemService(ConnectivityManager::class.java)
+        connectivity.registerNetworkCallback(
+            NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = wifiNetworks.update { it + network }
+                override fun onLost(network: Network) = wifiNetworks.update { it - network }
+            },
+        )
         preferences = context.getSharedPreferences("windows_pairing", Context.MODE_PRIVATE)
-        val saved = preferences.getString("receiver", null)?.let(::parse)
-        val selected = preferences.getString("transport", null)
-        updateReceiver(if (selected == Transport.NETWORK.name && saved?.network != null) {
-            saved.copy(transport = Transport.NETWORK)
-        } else saved)
+        val records = preferences.getString("receivers", null)
+        if (records != null) {
+            try {
+                val saved = JSONObject(records)
+                val items = saved.getJSONArray("items")
+                val list = (0 until items.length()).mapNotNull { index ->
+                    val item = items.getJSONObject(index)
+                    readReceiver(item.getString("record"), item.optString("transport"))
+                }
+                updateReceivers(list, saved.optString("active"))
+            } catch (_: JSONException) {
+                updateReceivers(emptyList(), null)
+            }
+            return
+        }
+        val legacy = readReceiver(preferences.getString("receiver", null), preferences.getString("transport", null))
+        if (legacy != null) saveReceivers(listOf(legacy), legacy.fingerprint)
     }
 
-    internal fun isBluetoothOffer(qr: String): Boolean = parse(qr)?.transport == Transport.BLUETOOTH
+    private fun readReceiver(record: String?, transport: String?): Receiver? {
+        val saved = record?.let(::parse) ?: return null
+        val mode = Mode.entries.firstOrNull { it.name == transport && saved.supports(it) }
+        return if (mode == null) saved else saved.copy(mode = mode)
+    }
 
-    /** A failed or cancelled attempt leaves the existing Android pairing in place. */
+    internal fun isBluetoothOffer(qr: String): Boolean = parse(qr)?.mode == Mode.BLUETOOTH
+
+    /** A failed or cancelled attempt leaves all existing Android pairings in place. */
     suspend fun pair(qr: String): Dictation.ErrorKind? {
         val offer = parse(qr) ?: return Dictation.ErrorKind.WINDOWS_INVALID_QR
-        val reply = request(offer, "pair", ByteArray(0))
+        val previous = receivers.firstOrNull { it.fingerprint == offer.fingerprint }
+        val reply = request(offer, routes(offer).first(), "pair", ByteArray(0), previous?.secret)
         if (reply.error != null) return reply.error
         if (reply.code == 403) return Dictation.ErrorKind.WINDOWS_INVALID_QR
         val token = reply.token?.takeIf(secretFormat::matches) ?: return Dictation.ErrorKind.WINDOWS_FAILED
-        val previous = receiver?.takeIf { it.fingerprint == offer.fingerprint }
-        saveReceiver(offer.copy(
+        val updated = offer.copy(
             network = offer.network ?: previous?.network,
             bluetooth = offer.bluetooth ?: previous?.bluetooth,
             secret = token,
-        ))
+            mode = previous?.mode ?: offer.mode,
+        )
+        if (updated == previous) return null
+        val activeId = if (receivers.isEmpty()) updated.fingerprint else _targets.value.activeId
+        val list = if (previous == null) receivers + updated else receivers.map {
+            if (it.fingerprint == updated.fingerprint) updated else it
+        }
+        saveReceivers(list, activeId)
         return null
     }
 
-    internal fun selectTransport(transport: Transport) {
-        val pc = receiver ?: return
-        if (transport == pc.transport) return
-        if (transport == Transport.NETWORK && pc.network == null) return
-        if (transport == Transport.BLUETOOTH && pc.bluetooth == null) return
-        saveReceiver(pc.copy(transport = transport))
+    internal fun selectTarget(id: String) {
+        if (id != _targets.value.activeId && receivers.any { it.fingerprint == id }) saveReceivers(receivers, id)
     }
 
-    private fun saveReceiver(pc: Receiver) {
-        val record = Uri.Builder().scheme("burble").authority("pair").appendPath("v1")
+    internal fun selectMode(id: String, mode: Mode) {
+        val pc = receiver?.takeIf { it.fingerprint == id } ?: return
+        if (mode == pc.mode || !pc.supports(mode)) return
+        saveReceivers(receivers.map { if (it === pc) pc.copy(mode = mode) else it }, id)
+    }
+
+    private fun encodeReceiver(pc: Receiver): String =
+        Uri.Builder().scheme("burble").authority("pair").appendPath("v1")
             .appendQueryParameter("name", pc.name)
             .appendQueryParameter("pin", pc.fingerprint)
             .appendQueryParameter("code", pc.secret)
@@ -166,95 +233,139 @@ object WindowsSync {
                 }
                 pc.bluetooth?.let { appendQueryParameter("bt", it) }
             }
-            .build()
-        preferences.edit().putString("receiver", record.toString())
-            .putString("transport", pc.transport.name).apply()
-        updateReceiver(pc)
+            .build().toString()
+
+    private fun saveReceivers(list: List<Receiver>, activeId: String?) {
+        val items = JSONArray()
+        list.forEach { pc ->
+            items.put(JSONObject().put("record", encodeReceiver(pc)).put("transport", pc.mode.name))
+        }
+        val saved = JSONObject().put("items", items).put("active", activeId)
+        preferences.edit().putString("receivers", saved.toString()).remove("receiver").remove("transport").apply()
+        updateReceivers(list, activeId)
     }
 
-    private fun updateReceiver(pc: Receiver?) {
+    private fun updateReceivers(list: List<Receiver>, activeId: String?) {
+        val pc = list.firstOrNull { it.fingerprint == activeId }
+        val changed = receiver !== pc
+        receivers = list
         receiver = pc
-        _pairedPc.value = pc?.name
-        _connections.value = pc?.let { Connections(it.transport, it.network != null, it.bluetooth != null) }
+        val revision = _targets.value.revision + if (changed) 1 else 0
+        _targets.value = Targets(list.map {
+            val address = when (it.mode) {
+                Mode.NETWORK -> checkNotNull(it.network).address
+                Mode.BLUETOOTH -> checkNotNull(it.bluetooth)
+                Mode.AUTO -> "${checkNotNull(it.network).address} · ${checkNotNull(it.bluetooth)}"
+            }
+            Target(it.fingerprint, it.name, address, Connections(it.mode, it.network != null, it.bluetooth != null))
+        }, pc?.fingerprint, revision)
+        if (changed) Dictation.stopWindowsDelivery()
     }
 
-    fun forget() {
-        preferences.edit().clear().apply()
-        updateReceiver(null)
+    internal fun forget(id: String) {
+        saveReceivers(receivers.filterNot { it.fingerprint == id }, _targets.value.activeId?.takeUnless { it == id })
     }
 
-    internal class UndoOffer(val id: UUID, val count: Int, val expiresAt: Long)
+    internal class UndoOffer(val id: UUID, val count: Int, val expiresAt: Long, val revision: Long)
 
-    internal data class TranscriptDelivery(val error: Dictation.ErrorKind? = null, val undo: UndoOffer? = null)
+    data class DeliveryError(
+        val kind: Dictation.ErrorKind,
+        val transport: Transport? = null,
+        val firstTransport: Transport? = null,
+    ) {
+        fun message(context: Context): String {
+            val detail = context.getString(kind.message())
+            val connection = transport ?: return detail
+            val label = context.getString(connection.label)
+            return if (firstTransport == null) context.getString(R.string.sync_error_transport, label, detail)
+            else context.getString(R.string.sync_error_fallback, context.getString(firstTransport.label), label, detail)
+        }
+    }
+
+    internal data class TranscriptDelivery(val error: DeliveryError? = null, val undo: UndoOffer? = null)
 
     internal suspend fun send(text: String, thenEnter: Boolean = false): TranscriptDelivery {
         val bytes = text.toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_BYTES) return TranscriptDelivery(Dictation.ErrorKind.WINDOWS_TOO_LONG)
-        val pc = receiver ?: return TranscriptDelivery(Dictation.ErrorKind.WINDOWS_UNPAIRED)
+        if (bytes.size > MAX_BYTES) return TranscriptDelivery(DeliveryError(Dictation.ErrorKind.WINDOWS_TOO_LONG))
+        val pc = receiver ?: return TranscriptDelivery(DeliveryError(Dictation.ErrorKind.WINDOWS_UNPAIRED))
+        val revision = _targets.value.revision
         val settings = Prefs.settings.value
         val id = if (!thenEnter && settings.syncTranscript) UUID.randomUUID() else null
         val undoSeconds = settings.windowsUndoSeconds
         val endpoint = if (id == null) "transcript" else "transcript?undo=$id&undoSeconds=$undoSeconds"
-        val reply = request(pc, endpoint, bytes)
-        reply.inputError()?.let { return TranscriptDelivery(it) }
-        if (thenEnter && (receiver !== pc || sendInput(pc, KeyStroke.ENTER.endpoint, ByteArray(0)) != null)) {
-            return TranscriptDelivery(Dictation.ErrorKind.WINDOWS_FOLLOWUP_ENTER_FAILED)
+        val input = requestInput(pc, endpoint, bytes)
+        input.error()?.let { return TranscriptDelivery(it) }
+        if (thenEnter && (_targets.value.revision != revision ||
+                request(pc, input.route, KeyStroke.ENTER.endpoint, ByteArray(0)).inputError() != null)) {
+            return TranscriptDelivery(input.deliveryError(Dictation.ErrorKind.WINDOWS_FOLLOWUP_ENTER_FAILED))
         }
-        val undo = if (id != null && receiver === pc) {
+        val undo = if (id != null && _targets.value.revision == revision) {
             // Receivers that predate the setting always expire offers after eight seconds.
-            val seconds = minOf(undoSeconds, reply.undoSeconds ?: DEFAULT_WINDOWS_UNDO_SECONDS)
-            reply.undoCount?.let { UndoOffer(id, it, SystemClock.elapsedRealtime() + seconds * 1_000L) }
+            val seconds = minOf(undoSeconds, input.reply.undoSeconds ?: DEFAULT_WINDOWS_UNDO_SECONDS)
+            input.reply.undoCount?.let { UndoOffer(id, it, SystemClock.elapsedRealtime() + seconds * 1_000L, revision) }
         } else null
         return TranscriptDelivery(undo = undo)
     }
 
-    internal suspend fun undo(offer: UndoOffer): Dictation.ErrorKind? {
-        val pc = receiver ?: return Dictation.ErrorKind.WINDOWS_UNPAIRED
-        val reply = request(pc, "undo/${offer.id}", ByteArray(0))
-        return if (reply.code == 423) Dictation.ErrorKind.WINDOWS_UNDO_FAILED else reply.inputError()
+    internal suspend fun undo(offer: UndoOffer): DeliveryError? {
+        if (offer.revision != _targets.value.revision) return DeliveryError(Dictation.ErrorKind.WINDOWS_UNDO_UNAVAILABLE)
+        val pc = receiver ?: return DeliveryError(Dictation.ErrorKind.WINDOWS_UNPAIRED)
+        val input = requestInput(pc, "undo/${offer.id}", ByteArray(0))
+        return if (input.reply.code == 423) input.deliveryError(Dictation.ErrorKind.WINDOWS_UNDO_FAILED) else input.error()
     }
 
-    suspend fun pressKey(key: KeyStroke): Dictation.ErrorKind? {
-        val pc = receiver ?: return Dictation.ErrorKind.WINDOWS_UNPAIRED
-        return sendInput(pc, key.endpoint, ByteArray(0))
+    internal suspend fun pressKey(key: KeyStroke): DeliveryError? {
+        val pc = receiver ?: return DeliveryError(Dictation.ErrorKind.WINDOWS_UNPAIRED)
+        return requestInput(pc, key.endpoint, ByteArray(0)).error()
     }
 
     internal fun trackpad() = flow<TrackpadState> {
         val pc = receiver
+        val revision = _targets.value.revision
         if (pc == null) {
             emit(TrackpadState.Failed(R.string.sync_unpaired))
             return@flow
         }
 
-        when (pc.transport) {
-            Transport.NETWORK -> {
-                val network = checkNotNull(pc.network)
-                emitAll(trackpadConnection(pc, network.address, network.port))
+        val routes = routes(pc)
+        for ((index, route) in routes.withIndex()) {
+            var fallback = false
+            trackpadConnection(pc, route, revision).collect { state ->
+                if (state is TrackpadState.Failed && state.canFallback && index < routes.lastIndex) {
+                    fallback = true
+                } else emit(state)
             }
-            Transport.BLUETOOTH -> {
-                BluetoothTunnel.withConnection(context, checkNotNull(pc.bluetooth), trackpad = true) { port ->
-                    emitAll(trackpadConnection(pc, BluetoothTunnel.HOST, port))
-                }
-            }
+            if (!fallback || revision != _targets.value.revision) break
         }
-    }.catch { error ->
-        val message = when (error) {
-            is BluetoothTunnel.Unavailable -> error.error.message()
-            is IOException -> R.string.sync_bluetooth_offline
-            else -> throw error
-        }
-        emit(TrackpadState.Failed(message))
     }
 
-    private fun trackpadConnection(pc: Receiver, host: String, port: Int) = callbackFlow<TrackpadState> {
-        fun fail(message: Int) {
-            trySend(TrackpadState.Failed(message))
+    private fun trackpadConnection(pc: Receiver, route: Route, revision: Long) = flow<TrackpadState> {
+        if (route.transport == Transport.NETWORK) {
+            val network = checkNotNull(pc.network)
+            emitAll(trackpadSocket(pc, route, network.address, network.port, revision))
+            return@flow
+        }
+        BluetoothTunnel.withConnection(context, checkNotNull(pc.bluetooth), trackpad = true) { port ->
+            emitAll(trackpadSocket(pc, route, BluetoothTunnel.HOST, port, revision))
+        }
+    }.catch { error ->
+        when (error) {
+            is BluetoothTunnel.Unavailable -> emit(TrackpadState.Failed(error.error.message(), canFallback = true))
+            is IOException -> emit(TrackpadState.Failed(R.string.sync_bluetooth_offline))
+            else -> throw error
+        }
+    }
+
+    private fun trackpadSocket(pc: Receiver, route: Route, host: String, port: Int, revision: Long) = callbackFlow<TrackpadState> {
+        val isCurrent = { _targets.value.revision == revision }
+        fun fail(message: Int, canFallback: Boolean = false) {
+            trySend(TrackpadState.Failed(message, canFallback))
             close()
         }
 
-        val bluetooth = pc.transport == Transport.BLUETOOTH
+        val bluetooth = route.transport == Transport.BLUETOOTH
         val offline = if (bluetooth) R.string.sync_bluetooth_offline else R.string.sync_offline
-        val client = clientBuilder(pc, host).pingInterval(3, TimeUnit.SECONDS).apply {
+        val client = clientBuilder(pc, host, route.wifi).pingInterval(3, TimeUnit.SECONDS).apply {
             // The local socket can connect before RFCOMM is ready. Allow time for service discovery and TLS.
             if (bluetooth) readTimeout(20, TimeUnit.SECONDS)
         }.build()
@@ -270,7 +381,7 @@ object WindowsSync {
                     "unavailable" -> R.string.trackpad_pinch_unavailable
                     else -> R.string.sync_update_required
                 }
-                trySend(TrackpadState.Connected(webSocket, pinchError))
+                trySend(TrackpadState.Connected(webSocket, pinchError, isCurrent))
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -284,18 +395,19 @@ object WindowsSync {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                fail(when (response?.code) {
+                val identityChanged = t is IOException &&
+                    networkError(t, headersStarted = false) == Dictation.ErrorKind.WINDOWS_IDENTITY_CHANGED
+                val message = when (response?.code) {
                     403 -> R.string.sync_unpaired
                     404 -> R.string.sync_update_required
                     409 -> R.string.trackpad_in_use
-                    else -> if (t is IOException &&
-                        networkError(t, headersStarted = false) == Dictation.ErrorKind.WINDOWS_IDENTITY_CHANGED
-                    ) R.string.sync_identity_changed else offline
-                })
+                    else -> if (identityChanged) R.string.sync_identity_changed else offline
+                }
+                fail(message, canFallback = !opened.get() && response == null && t is IOException && !identityChanged)
             }
         })
         val heartbeat = launch {
-            val connected = TrackpadState.Connected(socket)
+            val connected = TrackpadState.Connected(socket, isCurrent = isCurrent)
             while (true) {
                 delay(2_000)
                 connected.send(TrackpadEvent.HEARTBEAT)
@@ -303,13 +415,40 @@ object WindowsSync {
         }
         awaitClose {
             heartbeat.cancel()
-            if (opened.get()) socket.close(1000, null) else socket.cancel()
+            if (opened.get() && isCurrent()) socket.close(1000, null) else socket.cancel()
             client.connectionPool.evictAll()
         }
     }
 
-    private suspend fun sendInput(pc: Receiver, endpoint: String, bytes: ByteArray): Dictation.ErrorKind? =
-        request(pc, endpoint, bytes).inputError()
+    private fun routes(pc: Receiver): List<Route> = when (pc.mode) {
+        Mode.NETWORK -> listOf(Route(Transport.NETWORK))
+        Mode.BLUETOOTH -> listOf(Route(Transport.BLUETOOTH))
+        Mode.AUTO -> {
+            val wifi = wifiNetworks.value
+            val activeNetwork = connectivity.activeNetwork
+            val network = wifi.firstOrNull { it == activeNetwork } ?: wifi.lastOrNull()
+            val lan = Route(Transport.NETWORK, network)
+            val bluetooth = Route(Transport.BLUETOOTH)
+            if (network != null) listOf(lan, bluetooth) else listOf(bluetooth, lan)
+        }
+    }
+
+    private data class InputReply(val route: Route, val reply: Reply, val firstTransport: Transport? = null) {
+        fun deliveryError(kind: Dictation.ErrorKind) = DeliveryError(kind, route.transport, firstTransport)
+        fun error() = reply.inputError()?.let(::deliveryError)
+    }
+
+    private suspend fun requestInput(pc: Receiver, endpoint: String, bytes: ByteArray): InputReply {
+        val routes = routes(pc)
+        val first = routes.first()
+        val reply = request(pc, first, endpoint, bytes)
+        val fallback = routes.getOrNull(1)
+        // Input isn't idempotent. A lost response or a Windows rejection is not a connection failure.
+        if (fallback != null && reply.canFallback()) {
+            return InputReply(fallback, request(pc, fallback, endpoint, bytes), first.transport)
+        }
+        return InputReply(first, reply)
+    }
 
     private fun Reply.inputError(): Dictation.ErrorKind? =
         error ?: when (code) {
@@ -346,8 +485,8 @@ object WindowsSync {
         val name = uri.getQueryParameter("name")?.takeIf { it.isNotBlank() && it.length <= 64 } ?: return null
         val pin = uri.getQueryParameter("pin")?.takeIf(fingerprintFormat::matches) ?: return null
         val code = uri.getQueryParameter("code")?.takeIf(secretFormat::matches) ?: return null
-        val transport = if (bluetooth != null) Transport.BLUETOOTH else Transport.NETWORK
-        return Receiver(network, bluetooth, name, pin, code, transport)
+        val mode = if (bluetooth != null) Mode.BLUETOOTH else Mode.NETWORK
+        return Receiver(network, bluetooth, name, pin, code, mode)
     }
 
     private class Reply(
@@ -356,12 +495,20 @@ object WindowsSync {
         val error: Dictation.ErrorKind? = null,
         val undoCount: Int? = null,
         val undoSeconds: Int? = null,
-    )
+    ) {
+        fun canFallback() = when (error) {
+            Dictation.ErrorKind.WINDOWS_OFFLINE, Dictation.ErrorKind.WINDOWS_BLUETOOTH_OFFLINE,
+            Dictation.ErrorKind.WINDOWS_BLUETOOTH_OFF, Dictation.ErrorKind.WINDOWS_BLUETOOTH_PERMISSION -> true
+            else -> false
+        }
+    }
 
-    private fun clientBuilder(pc: Receiver, host: String): OkHttpClient.Builder {
+    private fun clientBuilder(pc: Receiver, host: String, wifi: Network?): OkHttpClient.Builder {
         val trust = PinnedCertificate(pc.fingerprint)
         val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
         return OkHttpClient.Builder()
+            // A local Wi-Fi network without Internet need not be Android's default route.
+            .apply { if (wifi != null) socketFactory(wifi.socketFactory) }
             .sslSocketFactory(tls.socketFactory, trust)
             // The exact leaf is authenticated by the QR pin, independently of its name.
             .hostnameVerifier { address, session ->
@@ -373,14 +520,17 @@ object WindowsSync {
             .connectTimeout(3, TimeUnit.SECONDS)
     }
 
-    private suspend fun request(pc: Receiver, endpoint: String, bytes: ByteArray): Reply {
-        if (pc.transport == Transport.NETWORK) {
+    private suspend fun request(
+        pc: Receiver, route: Route, endpoint: String, bytes: ByteArray, previousKey: String? = null,
+    ): Reply {
+        val headersStarted = AtomicBoolean()
+        if (route.transport == Transport.NETWORK) {
             val network = checkNotNull(pc.network)
-            return post(pc, network.address, network.port, endpoint, bytes, 7)
+            return post(pc, route, network.address, network.port, endpoint, bytes, 7, previousKey, headersStarted)
         }
         return try {
             BluetoothTunnel.withConnection(context, checkNotNull(pc.bluetooth)) { port ->
-                val reply = post(pc, BluetoothTunnel.HOST, port, endpoint, bytes, 20)
+                val reply = post(pc, route, BluetoothTunnel.HOST, port, endpoint, bytes, 20, previousKey, headersStarted)
                 if (reply.error == Dictation.ErrorKind.WINDOWS_OFFLINE) {
                     Reply(error = Dictation.ErrorKind.WINDOWS_BLUETOOTH_OFFLINE)
                 } else reply
@@ -388,16 +538,17 @@ object WindowsSync {
         } catch (error: BluetoothTunnel.Unavailable) {
             Reply(error = error.error)
         } catch (_: IOException) {
-            Reply(error = Dictation.ErrorKind.WINDOWS_BLUETOOTH_OFFLINE)
+            Reply(error = if (headersStarted.get()) Dictation.ErrorKind.WINDOWS_NO_CONFIRMATION
+                else Dictation.ErrorKind.WINDOWS_BLUETOOTH_OFFLINE)
         }
     }
 
     private suspend fun post(
-        pc: Receiver, host: String, port: Int, endpoint: String, bytes: ByteArray, timeoutSeconds: Long,
+        pc: Receiver, route: Route, host: String, port: Int, endpoint: String, bytes: ByteArray, timeoutSeconds: Long,
+        previousKey: String?, headersStarted: AtomicBoolean,
     ): Reply =
         suspendCancellableCoroutine { continuation ->
-            val headersStarted = AtomicBoolean()
-            val client = clientBuilder(pc, host)
+            val client = clientBuilder(pc, host, route.wifi)
                 .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
                 .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
                 .eventListener(object : EventListener() {
@@ -407,6 +558,12 @@ object WindowsSync {
             val call = client.newCall(
                 Request.Builder().url("https://$host:$port/v1/$endpoint")
                     .header("Authorization", "Bearer ${pc.secret}")
+                    .apply {
+                        if (endpoint == "pair") {
+                            header("Burble-Sender-Name", Uri.encode(Build.MODEL.take(64)))
+                            previousKey?.let { header("Burble-Existing-Key", it) }
+                        }
+                    }
                     .post(bytes.toRequestBody(plainText))
                     .build(),
             )

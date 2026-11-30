@@ -41,7 +41,7 @@ fun BurbleApp() {
     val connected by InsertionService.connected.collectAsStateWithLifecycle()
     val dictation by Dictation.state.collectAsStateWithLifecycle()
     val transcript by Dictation.transcript.collectAsStateWithLifecycle()
-    val pairedPc by WindowsSync.pairedPc.collectAsStateWithLifecycle()
+    val targets by WindowsSync.targets.collectAsStateWithLifecycle()
     val syncError by Dictation.syncError.collectAsStateWithLifecycle()
     val manualWindowsInputSending by Dictation.manualWindowsInputSending.collectAsStateWithLifecycle()
     var access by remember { mutableStateOf(Permissions.read(context)) }
@@ -147,7 +147,7 @@ fun BurbleApp() {
             test = test,
             dictation = dictation,
             transcript = transcript,
-            pairedPc = pairedPc,
+            pairedPc = targets.active?.name,
             syncError = syncError,
             manualWindowsInputSending = manualWindowsInputSending,
         )
