@@ -1,6 +1,6 @@
 # Burble for Windows
 
-Burble receives finished transcripts from one paired Android phone over the local network or Bluetooth and types them into the focused Windows app. There is no relay or account.
+Burble receives finished transcripts from one paired Android phone over the local network or Bluetooth and pastes them into the focused Windows app. There is no relay or account.
 
 ## Build
 
@@ -31,9 +31,11 @@ Bluetooth does not require a shared network. The phone still needs internet acce
 
 ## Input and pairing behavior
 
-Burble inserts Unicode at the current focus. Notepad's editor receives the whole text, including line breaks and tabs, as one edit. Some other applications ignore simulated input, and Windows blocks input into elevated apps from a normal process. Burble never appends Enter.
+Burble pastes the whole transcript as Unicode text, including line breaks and tabs, with Ctrl+V. Windows Terminal uses its default Ctrl+Shift+V binding instead and may ask you to confirm a multiline paste. The receiving editor decides how to handle pasted text. Windows blocks input into elevated apps from a normal process. Pasting does not press Enter; the **Enter** button on Android sends a separate key.
 
-Multiline transcripts in Windows Terminal replace the Windows clipboard and use its Paste action (the default Ctrl+Shift+V binding). The target application decides how to handle pasted line breaks, and Windows Terminal may ask you to confirm the paste. In other consoles, a line break sent as input may execute a command. The **Enter** button on Android sends a separate Enter key to the focused Windows app.
+The transcript is temporarily on the Windows clipboard and is excluded from clipboard history and cloud sync. After about a second, Burble restores supported contents (text, HTML, and common bitmap formats) unless another app has copied something since. Other formats, such as copied files or PDFs, are not restored. While a paste is pending, a second transcript may receive a clipboard-busy response so it cannot overwrite the first.
+
+Where offered, **Undo** sends the editor's Ctrl+Z command. Confirm only if the transcript landed and is still the most recent edit in the same field.
 
 If the PC's network address, port, or Bluetooth adapter changes, scan a fresh code for the affected connection. Pairing another phone replaces the previous pairing. **Forget paired phone** in the Windows menu revokes the credential for both connections.
 

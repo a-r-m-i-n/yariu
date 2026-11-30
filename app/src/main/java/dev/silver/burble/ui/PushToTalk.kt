@@ -387,7 +387,7 @@ internal fun PushToTalk(
         AlertDialog(
             onDismissRequest = { confirmUndo = false },
             title = { Text(stringResource(R.string.sync_undo_title)) },
-            text = { Text(stringResource(R.string.sync_undo_warning, undo.count)) },
+            text = { Text(stringResource(R.string.sync_undo_warning)) },
             dismissButton = {
                 TextButton(onClick = { confirmUndo = false }) {
                     Text(stringResource(R.string.mic_cancel))

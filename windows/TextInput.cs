@@ -7,7 +7,6 @@ internal static class TextInput
 {
     private const uint Keyboard = 1;
     private const uint ExtendedKey = 0x0001;
-    private const uint Unicode = 0x0004;
     private const uint KeyUp = 0x0002;
     private const ushort BackspaceKey = 0x08;
     private const ushort ReturnKey = 0x0D;
@@ -21,10 +20,8 @@ internal static class TextInput
     private const ushort RightKey = 0x27;
     private const ushort DownKey = 0x28;
     private const ushort PasteKey = 0x56; // V
+    private const ushort UndoKey = 0x5A; // Z
     private const uint MenuOrMoveLoop = 0x001E;
-    private const uint ReplaceSelection = 0x00C2; // EM_REPLACESEL
-    private const int StyleIndex = -16; // GWL_STYLE
-    private const int ReadOnly = 0x0800; // ES_READONLY
     private static readonly int[] Modifiers = [0x10, 0x11, 0x12, 0x5B, 0x5C]; // Shift, Ctrl, Alt, Win
     private sealed record PendingUndo(UndoOffer Offer, nint Foreground, nint Focus, long ExpiresAt);
     private static PendingUndo? pendingUndo;
@@ -77,7 +74,7 @@ internal static class TextInput
             },
         };
 
-    public static int Insert(InputMode mode, string value, UndoOffer? undo = null)
+    public static int Insert(InputMode mode, string value, UndoOffer? undo = null, TranscriptClipboard? clipboard = null)
     {
         if (mode == InputMode.Undo) return Undo(Guid.Parse(value));
         Interlocked.Exchange(ref pendingUndo, null);
@@ -106,50 +103,35 @@ internal static class TextInput
         GetClassName(foreground, className, className.Capacity);
         string windowClass = className.ToString();
         if (windowClass is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Progman" or "WorkerW") return 409;
-        // Normalize Unicode line separators before checking control characters. In particular,
-        // NEL and form feed are both control characters and recognized line breaks.
-        string text = value.ReplaceLineEndings("\r");
-        if (windowClass == "CASCADIA_HOSTING_WINDOW_CLASS" && text.Contains('\r'))
-            return PasteInTerminal(foreground, focus, text.ReplaceLineEndings("\r\n"));
-
-        className.Clear();
-        GetClassName(focus, className, className.Capacity);
-        string editorClass = className.ToString();
-        // Modern Notepad uses RichEditD2DPT. Send one editing operation rather than a
-        // batch of VK_PACKET events, which Notepad can interpret as repeated punctuation.
-        if (editorClass == "RichEditD2DPT" || (windowClass == "Notepad" && editorClass == "Edit"))
-        {
-            if (text.Any(c => char.IsControl(c) && c is not ('\r' or '\t'))) return 422;
-            if (!CanInput(foreground, focus) || (GetWindowLong(focus, StyleIndex) & ReadOnly) != 0) return 409;
-            string replacement = editorClass == "Edit" ? text.ReplaceLineEndings("\r\n") : text;
-            // wParam = TRUE makes the replacement undoable. A successful message can return zero.
-            int result = SendMessageTimeout(focus, ReplaceSelection, 1, replacement, 0x0002, 1000, out _) != 0 ? 204 : 423;
-            return Finish(result);
-        }
-
-        // In the simulated-key path a tab can move focus instead of inserting text.
-        if (text.Any(c => char.IsControl(c) && c != '\r')) return 422;
-
-        // VK_PACKET carries UTF-16 independently of the active keyboard layout.
-        var inputs = new Input[text.Length * 2];
-        for (int i = 0; i < text.Length; i++)
-        {
-            inputs[2 * i] = Key(text[i], Unicode);
-            inputs[2 * i + 1] = Key(text[i], Unicode | KeyUp);
-        }
+        // CF_UNICODETEXT uses CRLF. Tabs are part of the paste, never navigation keys.
+        string text = value.ReplaceLineEndings("\r\n");
+        if (text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'))) return 422;
         if (!CanInput(foreground, focus)) return 409;
-        return Finish(Send(inputs));
+        if (clipboard is null || !clipboard.TrySetTranscript(text)) return 503;
 
-        int Finish(int status)
+        if (!CanInput(foreground, focus))
         {
-            if (status == 204 && undo is not null)
-            {
-                long expiresAt = Environment.TickCount64 + undo.Seconds * 1000L;
-                Interlocked.Exchange(ref pendingUndo, new PendingUndo(undo, foreground, focus, expiresAt));
-            }
-            return status;
+            clipboard.Restore();
+            return 409;
         }
+        if (!clipboard.OwnsClipboard)
+        {
+            clipboard.Restore();
+            return 503;
+        }
+
+        bool terminal = windowClass == "CASCADIA_HOSTING_WINDOW_CLASS";
+        int status = terminal ? SendShortcut(PasteKey, ControlKey, ShiftKey) : SendShortcut(PasteKey, ControlKey);
+        if (status != 204) clipboard.Restore();
+        if (status == 204 && !terminal && undo is not null)
+        {
+            long expiresAt = Environment.TickCount64 + undo.Seconds * 1000L;
+            Interlocked.Exchange(ref pendingUndo, new PendingUndo(undo, foreground, focus, expiresAt));
+        }
+        return status;
     }
+
+    internal static bool OffersUndo(Guid id) => Volatile.Read(ref pendingUndo)?.Offer.Id == id;
 
     private static int Undo(Guid id)
     {
@@ -158,36 +140,9 @@ internal static class TextInput
             !ReferenceEquals(Interlocked.CompareExchange(ref pendingUndo, null, pending), pending))
             return 410;
 
-        var inputs = new Input[pending.Offer.Count * 2];
-        for (int i = 0; i < inputs.Length; i += 2)
-        {
-            inputs[i] = VirtualKey(BackspaceKey);
-            inputs[i + 1] = VirtualKey(BackspaceKey, KeyUp);
-        }
         if (Environment.TickCount64 >= pending.ExpiresAt || !CanInput(pending.Foreground, pending.Focus))
             return 410;
-        return Send(inputs);
-    }
-
-    private static int PasteInTerminal(nint foreground, nint focus, string text)
-    {
-        if (text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'))) return 422;
-        if (!CanInput(foreground, focus)) return 409;
-
-        var clipboard = new DataObject();
-        clipboard.SetData(DataFormats.UnicodeText, autoConvert: false, text);
-        // Request local, current clipboard use only, without history or cloud sync.
-        using var noHistory = new MemoryStream(new byte[4]);
-        using var noCloud = new MemoryStream(new byte[4]);
-        clipboard.SetData("CanIncludeInClipboardHistory", autoConvert: false, noHistory);
-        clipboard.SetData("CanUploadToCloudClipboard", autoConvert: false, noCloud);
-        try { Clipboard.SetDataObject(clipboard, copy: true, retryTimes: 3, retryDelay: 30); }
-        catch (ExternalException) { return 503; }
-
-        if (!CanInput(foreground, focus)) return 409;
-        // Invoke Windows Terminal's own paste action. The terminal and its active
-        // application handle multiline paste, including bracketed paste and any warnings.
-        return SendShortcut(PasteKey, ControlKey, ShiftKey);
+        return SendShortcut(UndoKey, ControlKey);
     }
 
     private static int SendShortcut(ushort key, params ushort[] modifiers)
@@ -233,12 +188,6 @@ internal static class TextInput
         var info = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
         return GetGUIThreadInfo(0, ref info) && (info.Flags & MenuOrMoveLoop) == 0 ? info.Focus : 0;
     }
-
-    private static Input Key(char unit, uint flags) => new()
-    {
-        Type = Keyboard,
-        Data = new InputData { Keyboard = new KeyboardInput { ScanCode = unit, Flags = flags } },
-    };
 
     private static Input VirtualKey(ushort key, uint flags = 0)
     {
@@ -300,13 +249,6 @@ internal static class TextInput
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(nint window, StringBuilder name, int maxCount);
-
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
-    private static extern int GetWindowLong(nint window, int index);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern nint SendMessageTimeout(nint window, uint message, nuint wParam, string text,
-        uint flags, uint timeout, out nuint result);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -39,6 +39,7 @@ internal static class Program
             using var startupDeadline = new System.Windows.Forms.Timer { Interval = 15_000 };
             using var window = new PairingDialog();
             using var tray = new Tray(window);
+            using var clipboard = new TranscriptClipboard();
             _ = window.Handle;
             startupDeadline.Tick += (_, _) =>
             {
@@ -58,7 +59,7 @@ internal static class Program
             {
                 tray.ShowIcon();
                 startupDeadline.Start();
-                receiver = Task.Run(() => RunReceiverAsync(tray, window, startupDeadline, startup.Token, stopping.Token));
+                receiver = Task.Run(() => RunReceiverAsync(tray, window, clipboard, startupDeadline, startup.Token, stopping.Token));
                 Application.Run(tray);
             }
             finally
@@ -76,7 +77,7 @@ internal static class Program
         }
     }
 
-    private static async Task RunReceiverAsync(Tray tray, PairingDialog window,
+    private static async Task RunReceiverAsync(Tray tray, PairingDialog window, TranscriptClipboard clipboard,
         System.Windows.Forms.Timer startupDeadline, CancellationToken startup, CancellationToken stopping)
     {
         string stage = "load the saved pairing and TLS certificate";
@@ -122,7 +123,9 @@ internal static class Program
                 var candidate = Receiver.Create(pairing, identity, port, (mode, text, undo, stillPaired, canceled) => window.InvokeAsync(() =>
                 {
                     canceled.ThrowIfCancellationRequested();
-                    return stillPaired() ? TextInput.Insert(mode, text, undo) : 403;
+                    if (!stillPaired()) return (403, false);
+                    int status = TextInput.Insert(mode, text, undo, clipboard);
+                    return (status, undo is not null && status == 204 && TextInput.OffersUndo(undo.Id));
                 }, canceled));
                 try
                 {
