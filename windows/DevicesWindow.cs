@@ -1,10 +1,10 @@
 using System.Security.Cryptography.X509Certificates;
 
-namespace Burble.Windows;
+namespace Yariu.Windows;
 
 internal sealed class DevicesWindow : Form
 {
-    private readonly Label status = new() { AutoSize = true, Dock = DockStyle.Fill, Text = "Starting Burble…" };
+    private readonly Label status = new() { AutoSize = true, Dock = DockStyle.Fill, Text = "Starting Yariu…" };
     private readonly Label legacyHint = new()
     {
         Text = "For older pairings, scan a new QR code for each connection you use to record it here.",
@@ -35,7 +35,7 @@ internal sealed class DevicesWindow : Form
 
     public DevicesWindow()
     {
-        Text = "Allowed phones · Burble";
+        Text = "Allowed phones · Yariu";
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(600, 380);
@@ -124,7 +124,7 @@ internal sealed class DevicesWindow : Form
 
     public void BluetoothUnavailable(string reason)
     {
-        bluetoothStatus = $"Bluetooth unavailable. Turn it on and restart Burble to try again.\n{reason}";
+        bluetoothStatus = $"Bluetooth unavailable. Turn it on and restart Yariu to try again.\n{reason}";
         pairingDialog?.UpdateBluetooth(bluetoothAddress, bluetoothStatus);
     }
 
@@ -176,7 +176,7 @@ internal sealed class DevicesWindow : Form
     {
         if (pairing == null || SelectedPhone is not { } phone ||
             MessageBox.Show(this, $"Remove access for {phone.Name}? It will lose access to text, keyboard and mouse input.",
-                "Burble", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                "Yariu", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try
         {
             pairing.ForgetPhone(phone.Id);
@@ -184,7 +184,7 @@ internal sealed class DevicesWindow : Form
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            MessageBox.Show(this, $"Could not remove access.\n\n{error.Message}", "Burble",
+            MessageBox.Show(this, $"Could not remove access.\n\n{error.Message}", "Yariu",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }

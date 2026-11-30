@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
-    dotnet publish Burble.Windows.csproj --configuration Release --runtime win-x64 --self-contained true --output build/publish/win-x64
+    dotnet publish Yariu.Windows.csproj --configuration Release --runtime win-x64 --self-contained true --output build/publish/yariu-win-x64
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
 }
 finally {

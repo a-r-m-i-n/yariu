@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace Burble.Windows;
+namespace Yariu.Windows;
 
 // A gesture-only Windows Precision Touchpad, anchored at the current mouse position.
 internal sealed class TouchpadPinch(nint device) : IDisposable

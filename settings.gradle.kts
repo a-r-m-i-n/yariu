@@ -30,5 +30,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "burble"
+rootProject.name = "Yariu"
 include(":app")

@@ -24,11 +24,11 @@ androidComponents {
 }
 
 android {
-    namespace = "dev.silver.burble"
+    namespace = "io.github.a_r_m_i_n.yariu"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "dev.silver.burble"
+        applicationId = "io.github.a_r_m_i_n.yariu"
         minSdk = 33
         targetSdk = 36
         // Release builds pass -PversionName from the tag (v1.2.3 gives 1.2.3).
@@ -50,7 +50,7 @@ android {
     }
 
     buildTypes {
-        // The Gboard → Burble handoff (Handoff.kt): on in debug builds only until Tom approves it.
+        // The Gboard → Yariu handoff (Handoff.kt) is available only in debug builds.
         debug {
             buildConfigField("boolean", "HANDOFF", "true")
             resValue("bool", "handoff", "true")
@@ -79,7 +79,7 @@ android {
 }
 
 // A release APK signed with any other key couldn't update installed copies, or would pass a debug
-// key off as Burble's. Lint for the release variant still runs without the key, and
+// key off as Yariu's. Lint for the release variant still runs without the key, and
 // -PunsignedRelease (release.yml's dry run) packages app-release-unsigned.apk, which nothing installs.
 tasks.matching { it.name == "packageRelease" }.configureEach {
     val signed = releaseKeystore() != null
@@ -87,7 +87,7 @@ tasks.matching { it.name == "packageRelease" }.configureEach {
     // Else an unsigned build left up to date would skip the check below.
     inputs.property("unsignedRelease", unsigned)
     doFirst {
-        if (!signed && !unsigned) throw GradleException("A release build needs BURBLE_KEYSTORE and its passwords (RELEASING.md), or -PunsignedRelease for an unsigned one")
+        if (!signed && !unsigned) throw GradleException("A release build needs YARIU_KEYSTORE and its passwords (RELEASING.md), or -PunsignedRelease for an unsigned one")
     }
 }
 
@@ -112,12 +112,12 @@ dependencies {
 class Keystore(val file: File, val password: String, val alias: String, val keyPassword: String)
 
 /**
- * The release key, only from BURBLE_KEYSTORE (a path) and its passwords, which release.yml sets
+ * The release key, only from YARIU_KEYSTORE (a path) and its passwords, which release.yml sets
  * from the repository's secrets. It is never read from disk otherwise, so no local build can
  * sign with it by accident.
  */
 fun releaseKeystore(): Keystore? {
-    val path = System.getenv("BURBLE_KEYSTORE")?.takeIf { it.isNotEmpty() } ?: return null
-    fun env(name: String) = System.getenv(name)?.takeIf { it.isNotEmpty() } ?: error("BURBLE_KEYSTORE is set but $name is not")
-    return Keystore(File(path), env("BURBLE_KEYSTORE_PASSWORD"), env("BURBLE_KEY_ALIAS"), env("BURBLE_KEY_PASSWORD"))
+    val path = System.getenv("YARIU_KEYSTORE")?.takeIf { it.isNotEmpty() } ?: return null
+    fun env(name: String) = System.getenv(name)?.takeIf { it.isNotEmpty() } ?: error("YARIU_KEYSTORE is set but $name is not")
+    return Keystore(File(path), env("YARIU_KEYSTORE_PASSWORD"), env("YARIU_KEY_ALIAS"), env("YARIU_KEY_PASSWORD"))
 }

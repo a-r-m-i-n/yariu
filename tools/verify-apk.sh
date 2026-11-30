@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks that an APK is signed with Burble's release key: apksigner verifies it with APK Signature
+# Checks that an APK is signed with Yariu's release key: apksigner verifies it with APK Signature
 # Scheme v2 or v3, and its one signing certificate is the one docs/install.md publishes. Prints that
 # certificate's SHA-256 on success. release.yml runs it on every release, RELEASING.md by hand.
 #
-#   tools/verify-apk.sh burble-1.2.3.apk
+#   tools/verify-apk.sh yariu-1.2.3.apk
 #
 # apksigner comes from $APKSIGNER, else the newest build-tools in $ANDROID_HOME.
 set -euo pipefail

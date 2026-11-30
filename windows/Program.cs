@@ -4,17 +4,17 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.Extensions.Hosting;
 
-namespace Burble.Windows;
+namespace Yariu.Windows;
 
 internal static class Program
 {
-    private const string OpenPairingEvent = @"Local\Burble.OpenPairing";
+    private const string OpenPairingEvent = @"Local\Yariu.OpenPairing";
 
     [STAThread]
     private static void Main()
     {
         ApplicationConfiguration.Initialize();
-        using var instance = new Mutex(false, @"Local\Burble.TranscriptReceiver", out bool firstInstance);
+        using var instance = new Mutex(false, @"Local\Yariu.TranscriptReceiver", out bool firstInstance);
         if (!firstInstance)
         {
             if (EventWaitHandle.TryOpenExisting(OpenPairingEvent, out var openPairing))
@@ -24,9 +24,9 @@ internal static class Program
             else
             {
                 MessageBox.Show(
-                    "Burble is already running, but its window couldn't be opened. If you just updated Burble, "
-                    + "end the older Burble.exe in Task Manager and start the new version again.",
-                    "Burble");
+                    "Yariu is already running, but its window couldn't be opened. If you just updated Yariu, "
+                    + "end the older Yariu.exe in Task Manager and start the new version again.",
+                    "Yariu");
             }
             return;
         }
@@ -37,7 +37,7 @@ internal static class Program
             using var stopping = new CancellationTokenSource();
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
             using var startupDeadline = new System.Windows.Forms.Timer { Interval = 15_000 };
-            using var iconStream = typeof(Program).Assembly.GetManifestResourceStream("Burble.ico")!;
+            using var iconStream = typeof(Program).Assembly.GetManifestResourceStream("Yariu.ico")!;
             using var appIcon = new Icon(iconStream);
             using var window = new DevicesWindow { Icon = appIcon };
             using var tray = new Tray(window);
@@ -48,8 +48,8 @@ internal static class Program
                 startupDeadline.Stop();
                 string lastStep = window.StartupStatus;
                 startup.Cancel();
-                tray.StartupFailed($"Burble timed out during startup.\n\nLast step: {lastStep}\n\n"
-                    + "Check for a Windows Firewall prompt, then exit Burble and try again.");
+                tray.StartupFailed($"Yariu timed out during startup.\n\nLast step: {lastStep}\n\n"
+                    + "Check for a Windows Firewall prompt, then exit Yariu and try again.");
             };
             var activation = ThreadPool.RegisterWaitForSingleObject(openPairing, (_, _) =>
             {
@@ -74,8 +74,8 @@ internal static class Program
         catch (Exception error)
         {
             MessageBox.Show(
-                $"Burble could not open its Windows application.\n\n{error.Message}",
-                "Burble", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                $"Yariu could not open its Windows application.\n\n{error.Message}",
+                "Yariu", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -86,7 +86,7 @@ internal static class Program
         try
         {
             await window.InvokeAsync(() => window.SetStatus("Loading the saved pairing and TLS certificate…"), startup);
-            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Burble");
+            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yariu");
             Directory.CreateDirectory(directory);
             var pairing = new Pairing(directory);
             using X509Certificate2 identity = Pairing.LoadIdentity(directory);
@@ -157,7 +157,7 @@ internal static class Program
         void ReportStartupFailure(Exception error)
         {
             if (startup.IsCancellationRequested) return;
-            string message = $"Burble couldn't {stage}.\n\n{error.GetBaseException().Message}";
+            string message = $"Yariu couldn't {stage}.\n\n{error.GetBaseException().Message}";
             try
             {
                 window.BeginInvoke(() =>

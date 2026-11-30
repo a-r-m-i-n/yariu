@@ -1,6 +1,6 @@
 # State machines
 
-Where Burble keeps state that moves through steps and what moves it. A new step
+Where Yariu keeps state that moves through steps and what moves it. A new step
 goes into the type that holds the machine, not into a new flag beside it. The UX each one serves
 is in the planning repo's spec/ux.md.
 

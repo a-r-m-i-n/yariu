@@ -1,6 +1,6 @@
 using System.Security.Cryptography.X509Certificates;
 
-namespace Burble.Windows;
+namespace Yariu.Windows;
 
 internal sealed class Tray : ApplicationContext
 {
@@ -34,7 +34,7 @@ internal sealed class Tray : ApplicationContext
         menu.Items.Add("Allowed phones…", null, (_, _) => ShowDevices());
         menu.Items.Add(pair);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Exit Burble", null, (_, _) => ExitBurble());
+        menu.Items.Add("Exit Yariu", null, (_, _) => ExitYariu());
         menu.Opening += (_, _) =>
         {
             pair.Enabled = pairing != null;
@@ -50,7 +50,7 @@ internal sealed class Tray : ApplicationContext
         {
             Icon = window.Icon,
             ContextMenuStrip = menu,
-            Text = "Burble",
+            Text = "Yariu",
         };
         icon.DoubleClick += (_, _) => ShowDevices();
     }
@@ -77,7 +77,7 @@ internal sealed class Tray : ApplicationContext
         window.Activate();
     }
 
-    private void ExitBurble()
+    private void ExitYariu()
     {
         exiting = true;
         window.ClosePairing();

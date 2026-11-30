@@ -4,13 +4,13 @@ using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Rfcomm;
 using Windows.Networking.Sockets;
 
-namespace Burble.Windows;
+namespace Yariu.Windows;
 
-/// <summary>Forwards TLS bytes from RFCOMM to Burble's existing HTTPS receiver.</summary>
+/// <summary>Forwards TLS bytes from RFCOMM to Yariu's existing HTTPS receiver.</summary>
 internal sealed class BluetoothReceiver(int port, CancellationToken stopping, bool trackpad = false) : IDisposable
 {
-    private static readonly Guid InputServiceId = new("206c91a8-c662-4c06-a616-3bee99679d2f");
-    private static readonly Guid TrackpadServiceId = new("d17f3cd8-31b6-4b2f-9796-aa7a167af95c");
+    private static readonly Guid InputServiceId = new("8fa11287-6e9f-48cf-a6ae-4b49ba018f4a");
+    private static readonly Guid TrackpadServiceId = new("b626ef14-fb94-41d9-91dc-087eda45068d");
     private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(25);
     private readonly StreamSocketListener listener = new();
     private RfcommServiceProvider? provider;

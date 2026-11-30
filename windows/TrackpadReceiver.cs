@@ -1,9 +1,9 @@
 using System.Buffers.Binary;
 using System.Net.WebSockets;
 using Microsoft.AspNetCore.Http;
-using static Burble.Windows.TextInput.MouseAction;
+using static Yariu.Windows.TextInput.MouseAction;
 
-namespace Burble.Windows;
+namespace Yariu.Windows;
 
 internal sealed class TrackpadReceiver
 {
@@ -27,7 +27,7 @@ internal sealed class TrackpadReceiver
         {
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping, revoked);
             using var pinch = TouchpadPinch.TryCreate();
-            context.Response.Headers["Burble-Native-Pinch"] = pinch is null ? "unavailable" : "supported";
+            context.Response.Headers["Yariu-Native-Pinch"] = pinch is null ? "unavailable" : "supported";
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             await Run(socket, revoked, pinch, lifetime.Token);
         }

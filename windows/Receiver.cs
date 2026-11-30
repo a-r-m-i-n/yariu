@@ -11,7 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace Burble.Windows;
+namespace Yariu.Windows;
 
 internal enum InputMode { Transcript, Undo, Enter, ShiftEnter, CtrlEnter, ShiftCtrlEnter, Shortcut }
 
@@ -64,8 +64,8 @@ internal static class Receiver
         app.MapPost("/v1/pair", (HttpRequest request) =>
         {
             if (request.ContentLength != 0) return Results.BadRequest();
-            string? key = pairing.RedeemOffer(Bearer(request), request.Headers["Burble-Existing-Key"].ToString(),
-                request.Headers["Burble-Sender-Name"].ToString());
+            string? key = pairing.RedeemOffer(Bearer(request), request.Headers["Yariu-Existing-Key"].ToString(),
+                request.Headers["Yariu-Sender-Name"].ToString());
             request.HttpContext.Response.Headers.CacheControl = "no-store";
             return key is null ? Results.StatusCode(403) : Results.Text(key, "text/plain", Utf8);
         });
@@ -132,8 +132,8 @@ internal static class Receiver
             var result = await insert(InputMode.Transcript, text, undo, sender, canceled);
             if (result.UndoAvailable && undo is not null)
             {
-                request.HttpContext.Response.Headers["Burble-Undo-Count"] = undo.Count.ToString(CultureInfo.InvariantCulture);
-                request.HttpContext.Response.Headers["Burble-Undo-Seconds"] = undo.Seconds.ToString(CultureInfo.InvariantCulture);
+                request.HttpContext.Response.Headers["Yariu-Undo-Count"] = undo.Count.ToString(CultureInfo.InvariantCulture);
+                request.HttpContext.Response.Headers["Yariu-Undo-Seconds"] = undo.Seconds.ToString(CultureInfo.InvariantCulture);
             }
             return Results.StatusCode(result.Status);
         }

@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace Burble.Windows;
+namespace Yariu.Windows;
 
 // All clipboard operations run on the receiver's STA UI thread.
 internal sealed class TranscriptClipboard : NativeWindow, IDisposable

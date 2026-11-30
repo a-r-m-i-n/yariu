@@ -4,7 +4,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 
-namespace Burble.Windows;
+namespace Yariu.Windows;
 
 internal sealed class Pairing
 {
@@ -54,7 +54,7 @@ internal sealed class Pairing
         else if (File.Exists(legacyFile))
         {
             byte[] hash = File.ReadAllBytes(legacyFile);
-            if (hash.Length != 32) throw new IOException("Burble’s saved pairing is damaged.");
+            if (hash.Length != 32) throw new IOException("Yariu’s saved pairing is damaged.");
             phones = [new Credential(new Phone(Guid.NewGuid()), "Previously paired phone", Links.None, hash, Legacy: true)];
             SavePhones(phones);
         }
@@ -106,7 +106,7 @@ internal sealed class Pairing
 
         string name = Uri.EscapeDataString(Environment.MachineName);
         string pin = identity.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant();
-        return $"burble://pair/v1?{endpoint}&name={name}&pin={pin}&code={code}";
+        return $"yariu://pair/v1?{endpoint}&name={name}&pin={pin}&code={code}";
     }
 
     public string? RedeemOffer(string code, string existingKey, string name)
@@ -190,7 +190,7 @@ internal sealed class Pairing
         if (saved is null || saved.Any(entry => entry is null || entry.Id == Guid.Empty ||
             string.IsNullOrWhiteSpace(entry.Name) || entry.Hash is not { Length: 64 }) ||
             saved.Select(entry => entry.Id).Distinct().Count() != saved.Length)
-            throw new IOException("Burble’s saved pairings are damaged.");
+            throw new IOException("Yariu’s saved pairings are damaged.");
         return saved.Select(entry => new Credential(
             new Phone(entry.Id), entry.Name, entry.Connections, Convert.FromHexString(entry.Hash), entry.Legacy)).ToArray();
     }
@@ -222,7 +222,7 @@ internal sealed class Pairing
         }
 
         using var key = RSA.Create(2048);
-        var request = new CertificateRequest("CN=Burble Windows", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var request = new CertificateRequest("CN=Yariu Windows", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection

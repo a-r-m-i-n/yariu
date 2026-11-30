@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace Burble.Windows;
+namespace Yariu.Windows;
 
 internal static class TextInput
 {

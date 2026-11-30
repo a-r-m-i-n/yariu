@@ -4,7 +4,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using QRCoder;
 
-namespace Burble.Windows;
+namespace Yariu.Windows;
 
 internal sealed class PairingDialog : Form
 {
@@ -31,7 +31,7 @@ internal sealed class PairingDialog : Form
         this.port = port;
         this.bluetoothAddress = bluetoothAddress;
         this.bluetoothStatus.Text = bluetoothStatus;
-        Text = "Pair Android phone · Burble";
+        Text = "Pair Android phone · Yariu";
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoSize = true;

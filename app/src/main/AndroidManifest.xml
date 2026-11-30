@@ -56,12 +56,12 @@
                 android:value="true" />
         </service>
 
-        <!-- The Gboard → Burble handoff: a patched keyboard's mic key starts Burble's dictation.
+        <!-- The Gboard → Yariu handoff: a patched keyboard's mic key starts Yariu's dictation.
              Exported with no permission, since users patch the keyboard with their own key; the
              provider only answers the default input method (Handoff.allows). -->
         <provider
             android:name=".HandoffProvider"
-            android:authorities="dev.silver.burble.handoff"
+            android:authorities="io.github.a_r_m_i_n.yariu.handoff"
             android:enabled="@bool/handoff"
             android:exported="true"
             tools:ignore="ExportedContentProvider" />
