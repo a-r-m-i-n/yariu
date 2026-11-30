@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Gavel
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Settings as SettingsIcon
@@ -67,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -78,6 +80,7 @@ import dev.silver.burble.Dictation
 import dev.silver.burble.R
 import dev.silver.burble.Report
 import dev.silver.burble.Settings
+import dev.silver.burble.TranscriptEntry
 import dev.silver.burble.WINDOWS_UNDO_SECONDS
 import dev.silver.burble.WindowsSync
 import dev.silver.burble.recording
@@ -97,6 +100,8 @@ class HomeActions(
     val pressWindowsKey: (WindowsSync.KeyStroke) -> Unit = {},
     val resendTranscript: (String) -> Unit = {},
     val finishDictationWithEnter: () -> Unit = {},
+    val saveEditedTranscript: (String) -> Boolean = { false },
+    val selectTranscript: (String) -> Boolean = { false },
 ) {
     companion object {
         val None = HomeActions(AccessActions.None, {}, {}, {})
@@ -106,14 +111,14 @@ class HomeActions(
 internal const val SOURCE = "https://github.com/T0mSIlver/burble"
 
 /** Home and the pages under it, each opened from the one before it in the stack. */
-enum class Page { HOME, BUBBLE_SETTINGS, ADVANCED, LANGUAGES, LOOK, ABOUT, LICENCES, LICENCE, REPORT, SYNC, TRACKPAD }
+enum class Page { HOME, BUBBLE_SETTINGS, ADVANCED, LANGUAGES, LOOK, ABOUT, LICENCES, LICENCE, REPORT, SYNC, TRACKPAD, HISTORY }
 
 private val PagesSaver = listSaver<List<Page>, String>(
     save = { it.map(Page::name) },
     restore = { names ->
         val pages = names.map(Page::valueOf)
         // Older builds opened the settings pages directly from Home.
-        if (pages.size > 1 && pages[1] !in listOf(Page.BUBBLE_SETTINGS, Page.SYNC, Page.TRACKPAD)) {
+        if (pages.size > 1 && pages[1] !in listOf(Page.BUBBLE_SETTINGS, Page.SYNC, Page.TRACKPAD, Page.HISTORY)) {
             listOf(Page.HOME, Page.BUBBLE_SETTINGS) + pages.drop(1)
         } else {
             pages
@@ -142,6 +147,7 @@ fun Home(
     pairedPc: String? = null,
     syncError: WindowsSync.DeliveryError? = null,
     manualWindowsInputSending: Boolean = false,
+    transcriptHistory: List<TranscriptEntry> = emptyList(),
 ) {
     var stack by rememberSaveable(stateSaver = PagesSaver) { mutableStateOf(listOf(Page.HOME) + pages) }
     var licence by rememberSaveable { mutableIntStateOf(0) }
@@ -160,6 +166,7 @@ fun Home(
     }
     // A page's own back arrow, ignored while it slides away under another tap.
     val close = { p: Page -> { if (stack.last() == p) back() } }
+    val transcriptActionsEnabled = !dictation.recording && !manualWindowsInputSending
     val set = actions.update
     val context = LocalContext.current
     var screenToast by remember { mutableStateOf<Toast?>(null) }
@@ -227,8 +234,11 @@ fun Home(
                             transcript = transcript,
                             onCopy = actions.copyTranscript,
                             onResend = actions.resendTranscript,
+                            onSaveEdit = actions.saveEditedTranscript,
+                            onOpenHistory = { open(Page.HISTORY) },
+                            editEnabled = transcriptActionsEnabled,
                             syncEnabled = settings.syncTranscript,
-                            resendEnabled = pairedPc != null && !dictation.recording && !manualWindowsInputSending,
+                            resendEnabled = pairedPc != null && transcriptActionsEnabled,
                             modifier = transcriptSpace.padding(top = 24.dp),
                             syncError = syncError,
                         )
@@ -253,6 +263,12 @@ fun Home(
     PageStack(stack, onBack = back, Modifier.fillMaxSize()) { p ->
         when (p) {
             Page.HOME -> HomeMain()
+            Page.HISTORY -> TranscriptHistory(
+                entries = transcriptHistory,
+                enabled = transcriptActionsEnabled,
+                onSelect = { id -> if (stack.last() == p && actions.selectTranscript(id)) back() },
+                onBack = close(p),
+            )
             Page.BUBBLE_SETTINGS -> AppSettings(settings, access, actions, version, open, setKeepScreenOn, onBack = close(p))
             Page.SYNC -> SyncSettings(onBack = close(p))
             Page.TRACKPAD -> WindowsTrackpad(
@@ -335,6 +351,7 @@ private fun AppSettings(
     onKeepScreenOnChange: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
+    var showHistoryLimit by rememberSaveable { mutableStateOf(false) }
     SubScreen(stringResource(R.string.settings), onBack) {
         item("keep screen on") {
             GroupRow(
@@ -348,6 +365,20 @@ private fun AppSettings(
                 index = 0,
                 count = 1,
                 modifier = listItemMotion(),
+            )
+        }
+        item("transcript history") {
+            GroupRow(
+                row = linkRow(
+                    Icons.Outlined.History,
+                    stringResource(R.string.transcript_history_limit),
+                    pluralStringResource(
+                        R.plurals.transcript_history_entries, settings.transcriptHistoryLimit, settings.transcriptHistoryLimit,
+                    ),
+                ) { showHistoryLimit = true },
+                index = 0,
+                count = 1,
+                modifier = listItemMotion().padding(top = 8.dp),
             )
         }
         if (!access.ready) item("setup") { Box(listItemMotion()) { Setup(access, actions.access) } }
@@ -407,6 +438,16 @@ private fun AppSettings(
                 linkRow(Icons.Outlined.Info, stringResource(R.string.section_about), stringResource(R.string.version, version)) { open(Page.ABOUT) },
             ))
         }
+    }
+    if (showHistoryLimit) {
+        TranscriptHistoryLimitDialog(
+            currentLimit = settings.transcriptHistoryLimit,
+            onSave = { limit ->
+                actions.update { it.copy(transcriptHistoryLimit = limit) }
+                showHistoryLimit = false
+            },
+            onDismiss = { showHistoryLimit = false },
+        )
     }
 }
 

@@ -27,11 +27,13 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,6 +46,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,15 +85,28 @@ internal fun Transcript(
     transcript: String?,
     onCopy: (String) -> Unit,
     onResend: (String) -> Unit,
+    onSaveEdit: (String) -> Boolean,
+    onOpenHistory: () -> Unit,
+    editEnabled: Boolean,
     syncEnabled: Boolean,
     resendEnabled: Boolean,
     modifier: Modifier = Modifier,
     syncError: DeliveryError? = null,
 ) {
     var confirmResend by remember(transcript, syncEnabled, resendEnabled) { mutableStateOf(false) }
+    var editingText by rememberSaveable { mutableStateOf<String?>(null) }
     Card(modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Text(stringResource(R.string.transcript_title), style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.transcript_title),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                IconButton(onClick = onOpenHistory) {
+                    Icon(Icons.Outlined.History, contentDescription = stringResource(R.string.transcript_history))
+                }
+            }
             key(transcript) {
                 Column(
                     Modifier
@@ -115,18 +131,31 @@ internal fun Transcript(
                 }
             }
             if (transcript != null) {
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Row(Modifier.fillMaxWidth()) {
                     TextButton(onClick = { onCopy(transcript) }) {
                         Text(stringResource(R.string.transcript_copy))
                     }
-                    if (syncEnabled) {
-                        TextButton(onClick = { confirmResend = true }, enabled = resendEnabled) {
-                            Text(stringResource(R.string.transcript_resend))
+                    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { editingText = transcript }, enabled = editEnabled) {
+                            Text(stringResource(R.string.transcript_edit))
+                        }
+                        if (syncEnabled) {
+                            TextButton(onClick = { confirmResend = true }, enabled = resendEnabled) {
+                                Text(stringResource(R.string.transcript_resend))
+                            }
                         }
                     }
                 }
             }
         }
+    }
+    editingText?.let { original ->
+        EditTranscriptDialog(
+            original = original,
+            enabled = editEnabled,
+            onSave = { if (onSaveEdit(it)) editingText = null },
+            onDismiss = { editingText = null },
+        )
     }
     if (syncEnabled && confirmResend && transcript != null) {
         AlertDialog(

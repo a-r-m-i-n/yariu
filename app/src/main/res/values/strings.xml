@@ -49,6 +49,19 @@
     <string name="transcript_title">Transcript</string>
     <string name="transcript_empty">Your transcribed words will appear here.</string>
     <string name="transcript_copy">Copy</string>
+    <string name="transcript_edit">Edit</string>
+    <string name="transcript_edit_title">Edit transcript</string>
+    <string name="transcript_save">Save</string>
+    <string name="transcript_history">Transcript history</string>
+    <string name="transcript_history_empty">Your recent transcripts will appear here.</string>
+    <string name="transcript_history_date">%1$s · %2$s</string>
+    <string name="transcript_history_limit">Transcript history size</string>
+    <string name="transcript_history_max_entries">Maximum entries</string>
+    <string name="transcript_history_limit_hint">Choose %1$d–%2$d entries. The oldest entries are removed first.</string>
+    <plurals name="transcript_history_entries">
+        <item quantity="one">%d entry</item>
+        <item quantity="other">%d entries</item>
+    </plurals>
     <string name="transcript_resend">Send again</string>
     <string name="transcript_resend_title">Send transcript again?</string>
     <string name="transcript_resend_confirm">The text will go to the current input field on your Windows PC. Check that your cursor is in the right place.</string>

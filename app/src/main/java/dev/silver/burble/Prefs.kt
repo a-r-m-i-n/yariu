@@ -5,6 +5,9 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
 
 /** Where finished text goes. */
 enum class Output {
@@ -38,6 +41,10 @@ enum class BubbleShow {
 
 internal const val DEFAULT_WINDOWS_UNDO_SECONDS = 8
 internal val WINDOWS_UNDO_SECONDS = 1..30
+internal const val DEFAULT_TRANSCRIPT_HISTORY_LIMIT = 20
+internal val TRANSCRIPT_HISTORY_LIMIT = 1..100
+
+data class TranscriptEntry(val id: String, val text: String, val createdAt: Long?)
 
 data class Settings(
     val output: Output = Output.INSERT,
@@ -62,25 +69,58 @@ data class Settings(
     val syncTranscript: Boolean = false,
     val keepScreenOn: Boolean = false,
     val windowsUndoSeconds: Int = DEFAULT_WINDOWS_UNDO_SECONDS,
+    val transcriptHistoryLimit: Int = DEFAULT_TRANSCRIPT_HISTORY_LIMIT,
 )
 
 /** App settings in SharedPreferences, mirrored in a StateFlow every screen and service reads. */
 object Prefs {
     private const val FILE = "settings"
+    private const val TRANSCRIPT_HISTORY = "transcriptHistory"
+    private const val LEGACY_TRANSCRIPT = "latestTranscript"
     private lateinit var sp: SharedPreferences
     private val _settings = MutableStateFlow(Settings())
     val settings: StateFlow<Settings> = _settings.asStateFlow()
+    private val _transcriptHistory = MutableStateFlow<List<TranscriptEntry>>(emptyList())
+    val transcriptHistory: StateFlow<List<TranscriptEntry>> = _transcriptHistory.asStateFlow()
 
     fun init(context: Context) {
         if (::sp.isInitialized) return
         sp = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         _settings.value = read()
+        val saved = sp.getString(TRANSCRIPT_HISTORY, null)
+        val history = if (saved != null) {
+            runCatching { JSONArray(saved) }.getOrNull()?.let { array ->
+                (0 until array.length()).mapNotNull { index ->
+                    val item = array.optJSONObject(index) ?: return@mapNotNull null
+                    val id = item.optString("id")
+                    val text = item.optString("text")
+                    if (id.isBlank() || text.isBlank()) return@mapNotNull null
+                    TranscriptEntry(id, text, item.optLong("createdAt").takeIf { it > 0 })
+                }
+            }.orEmpty()
+        } else {
+            sp.getString(LEGACY_TRANSCRIPT, null)?.takeIf { it.isNotBlank() }?.let { text ->
+                listOf(TranscriptEntry(UUID.randomUUID().toString(), text, createdAt = null))
+            }.orEmpty()
+        }
+        val limited = history.take(_settings.value.transcriptHistoryLimit)
+        if (sp.contains(LEGACY_TRANSCRIPT) || limited != history) {
+            sp.edit().putHistory(limited).remove(LEGACY_TRANSCRIPT).apply()
+        }
+        _transcriptHistory.value = limited
     }
 
     fun update(change: (Settings) -> Settings) {
         // languages leads: the first is the primary language every reader of language gets.
-        val next = change(_settings.value).let { it.copy(language = it.languages.firstOrNull() ?: it.language) }
-        sp.edit()
+        val next = change(_settings.value).let {
+            it.copy(
+                language = it.languages.firstOrNull() ?: it.language,
+                transcriptHistoryLimit = it.transcriptHistoryLimit.coerceIn(TRANSCRIPT_HISTORY_LIMIT),
+            )
+        }
+        val history = _transcriptHistory.value
+        val limited = history.take(next.transcriptHistoryLimit)
+        val editor = sp.edit()
             .putString("output", next.output.name)
             .putStringSet("triggers", next.triggers.map { it.name }.toSet())
             .putString("shape", next.shape.name)
@@ -98,14 +138,26 @@ object Prefs {
             .putBoolean("syncTranscript", next.syncTranscript)
             .putBoolean("keepScreenOn", next.keepScreenOn)
             .putInt("windowsUndoSeconds", next.windowsUndoSeconds)
-            .apply()
+            .putInt("transcriptHistoryLimit", next.transcriptHistoryLimit)
+        if (limited != history) editor.putHistory(limited)
+        editor.apply()
+        _transcriptHistory.value = limited
         _settings.value = next
     }
 
-    fun latestTranscript(): String? = sp.getString("latestTranscript", null)
+    internal fun addTranscript(text: String) {
+        val entry = TranscriptEntry(UUID.randomUUID().toString(), text, System.currentTimeMillis())
+        val history = (listOf(entry) + _transcriptHistory.value).take(_settings.value.transcriptHistoryLimit)
+        sp.edit().putHistory(history).apply()
+        _transcriptHistory.value = history
+    }
 
-    fun saveTranscript(text: String) {
-        sp.edit().putString("latestTranscript", text).apply()
+    private fun SharedPreferences.Editor.putHistory(history: List<TranscriptEntry>): SharedPreferences.Editor {
+        val array = JSONArray()
+        for (entry in history) {
+            array.put(JSONObject().put("id", entry.id).put("text", entry.text).put("createdAt", entry.createdAt))
+        }
+        return putString(TRANSCRIPT_HISTORY, array.toString())
     }
 
     private fun read(): Settings {
@@ -137,6 +189,7 @@ object Prefs {
             syncTranscript = sp.getBoolean("syncTranscript", d.syncTranscript),
             keepScreenOn = sp.getBoolean("keepScreenOn", d.keepScreenOn),
             windowsUndoSeconds = sp.getInt("windowsUndoSeconds", d.windowsUndoSeconds).coerceIn(WINDOWS_UNDO_SECONDS),
+            transcriptHistoryLimit = sp.getInt("transcriptHistoryLimit", d.transcriptHistoryLimit).coerceIn(TRANSCRIPT_HISTORY_LIMIT),
         )
     }
 

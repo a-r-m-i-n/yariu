@@ -63,7 +63,7 @@ object Dictation {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
 
-    /** Only the latest transcript is kept, even if an output fails or the process restarts. */
+    /** The transcript currently shown on Home; selecting history doesn't reorder it. */
     private val _transcript = MutableStateFlow<String?>(null)
     val transcript: StateFlow<String?> = _transcript.asStateFlow()
     private val _syncError = MutableStateFlow<WindowsSync.DeliveryError?>(null)
@@ -78,7 +78,23 @@ object Dictation {
     private val pendingWindowsKeys = ArrayDeque<WindowsSync.KeyStroke>()
 
     fun restoreTranscript() {
-        _transcript.value = Prefs.latestTranscript()
+        _transcript.value = Prefs.transcriptHistory.value.firstOrNull()?.text
+    }
+
+    internal fun selectTranscript(id: String): Boolean {
+        if (!canSendWindowsInput()) return false
+        val entry = Prefs.transcriptHistory.value.firstOrNull { it.id == id } ?: return false
+        _transcript.value = entry.text
+        _syncError.value = null
+        return true
+    }
+
+    internal fun saveEditedTranscript(text: String): Boolean {
+        if (!canSendWindowsInput() || text.isBlank()) return false
+        Prefs.addTranscript(text)
+        _transcript.value = text
+        _syncError.value = null
+        return true
     }
 
     /** Turning sync off or changing the active connection cancels current and queued input. */
@@ -121,7 +137,9 @@ object Dictation {
     }
 
     fun resendTranscript(context: Context, text: String) {
-        if (!canSendWindowsInput() || WindowsSync.targets.value.active == null || text != _transcript.value) return
+        if (!Prefs.settings.value.syncTranscript || !canSendWindowsInput() ||
+            WindowsSync.targets.value.active == null || text != _transcript.value
+        ) return
         clearWindowsUndo()
         val app = context.applicationContext
         sendManualWindowsInput {
@@ -450,7 +468,7 @@ object Dictation {
         val text = r.getOrNull()
         if (text != null && text.isNotBlank()) {
             _transcript.value = text
-            Prefs.saveTranscript(text)
+            Prefs.addTranscript(text)
             _syncError.value = null
             // The audio goes once the words are in a field or on the clipboard. Cancelled or
             // replaced while the field is read back, the dictation delivers nothing more.

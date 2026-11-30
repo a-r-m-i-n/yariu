@@ -41,6 +41,7 @@ fun BurbleApp() {
     val connected by InsertionService.connected.collectAsStateWithLifecycle()
     val dictation by Dictation.state.collectAsStateWithLifecycle()
     val transcript by Dictation.transcript.collectAsStateWithLifecycle()
+    val transcriptHistory by Prefs.transcriptHistory.collectAsStateWithLifecycle()
     val targets by WindowsSync.targets.collectAsStateWithLifecycle()
     val syncError by Dictation.syncError.collectAsStateWithLifecycle()
     val manualWindowsInputSending by Dictation.manualWindowsInputSending.collectAsStateWithLifecycle()
@@ -140,6 +141,8 @@ fun BurbleApp() {
                 pressWindowsKey = Dictation::pressWindowsKey,
                 resendTranscript = { Dictation.resendTranscript(context, it) },
                 finishDictationWithEnter = { Dictation.stop(sendEnter = true) },
+                saveEditedTranscript = Dictation::saveEditedTranscript,
+                selectTranscript = Dictation::selectTranscript,
             ),
             version = BuildConfig.VERSION_NAME,
             keyboard = keyboard,
@@ -147,6 +150,7 @@ fun BurbleApp() {
             test = test,
             dictation = dictation,
             transcript = transcript,
+            transcriptHistory = transcriptHistory,
             pairedPc = targets.active?.name,
             syncError = syncError,
             manualWindowsInputSending = manualWindowsInputSending,
