@@ -39,11 +39,19 @@ internal static class TranscriptSpacing
     private static (Rune? Before, Rune? After, bool AtEnd)? ReadCaret(uint processId)
     {
         var field = AutomationElement.FocusedElement;
-        if (field is null || field.Current.ProcessId != processId || field.Current.IsPassword ||
-            (field.Current.ControlType != ControlType.Edit && field.Current.ControlType != ControlType.Document) ||
-            !field.TryGetCurrentPattern(TextPattern.Pattern, out object pattern))
+        if (field is null || field.Current.ProcessId != processId || field.Current.IsPassword)
             return null;
 
+        var controlType = field.Current.ControlType;
+        if (controlType != ControlType.Edit && controlType != ControlType.Document) return null;
+
+        // An empty editable value takes precedence over the range, which can include
+        // provider-generated text that is not actually part of the input.
+        if (controlType == ControlType.Edit && field.TryGetCurrentPattern(ValuePattern.Pattern, out object value) &&
+            ((ValuePattern)value).Current.Value is "")
+            return field == AutomationElement.FocusedElement ? (null, null, true) : null;
+
+        if (!field.TryGetCurrentPattern(TextPattern.Pattern, out object pattern)) return null;
         var fieldText = (TextPattern)pattern;
         var selections = fieldText.GetSelection();
         if (selections is not [var caret] ||
