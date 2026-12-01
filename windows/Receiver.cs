@@ -25,7 +25,7 @@ internal static class Receiver
     private const int MaxUndoSeconds = 30;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
-    public static WebApplication Create(Pairing pairing, X509Certificate2 identity, int port,
+    public static WebApplication Create(Pairing pairing, X509Certificate2 identity, int port, FileTransfers files,
         Func<InputMode, string, bool, UndoOffer?, Pairing.Phone, CancellationToken, Task<(int Status, int? UndoCount)>> insert)
     {
         // Use only the explicit local endpoint, without web-host defaults such as
@@ -70,6 +70,21 @@ internal static class Receiver
             return key is null ? Results.StatusCode(403) : Results.Text(key, "text/plain", Utf8);
         });
         app.MapPost("/v1/transcript", ReceiveTranscript);
+        app.MapPost("/v1/clipboard-paste", ReceiveTranscript);
+        app.MapPost("/v1/files", (HttpRequest request) =>
+        {
+            var sender = pairing.Authorize(Bearer(request));
+            return sender is null ? Task.FromResult(Results.StatusCode(403))
+                : files.ReceiveAsync(request, sender, app.Lifetime.ApplicationStopping);
+        });
+        app.MapPost("/v1/files/batch/{id:guid}/finish", (HttpRequest request, Guid id) =>
+        {
+            var sender = pairing.Authorize(Bearer(request));
+            if (sender is null) return Results.StatusCode(403);
+            if (request.ContentLength != 0) return Results.BadRequest();
+            files.FinishBatch(sender.Id, id);
+            return Results.NoContent();
+        });
         // Accept an explicit retry from a phone running the previous version.
         app.MapPost("/v1/terminal-paste", ReceiveTranscript);
         app.MapPost("/v1/undo/{id:guid}", async (HttpRequest request, Guid id, CancellationToken canceled) =>
@@ -118,7 +133,8 @@ internal static class Receiver
             string text;
             try { text = await reader.ReadToEndAsync(canceled); }
             catch (DecoderFallbackException) { return Results.BadRequest(); }
-            if (string.IsNullOrWhiteSpace(text)) return Results.BadRequest();
+            bool clipboard = request.Path == "/v1/clipboard-paste";
+            if (clipboard ? text.Length == 0 : string.IsNullOrWhiteSpace(text)) return Results.BadRequest();
 
             UndoOffer? undo = null;
             if (Guid.TryParse(request.Query["undo"].ToString(), out Guid id))
@@ -129,7 +145,7 @@ internal static class Receiver
             }
 
             // Recheck authorization on the UI thread, immediately before typing.
-            bool autoSpacing = request.Query["autoSpacing"].ToString() == "1";
+            bool autoSpacing = !clipboard && request.Query["autoSpacing"].ToString() == "1";
             var result = await insert(InputMode.Transcript, text, autoSpacing, undo, sender, canceled);
             if (result.UndoCount is int count && undo is not null)
             {

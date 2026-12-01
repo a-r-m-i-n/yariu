@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -28,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
@@ -90,7 +90,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,6 +102,7 @@ import io.github.a_r_m_i_n.yariu.WindowsKeyFavorite
 import io.github.a_r_m_i_n.yariu.WindowsSync.DeliveryError
 import io.github.a_r_m_i_n.yariu.WindowsSync.KeyStroke
 import io.github.a_r_m_i_n.yariu.message
+import kotlin.math.hypot
 
 private val pushToTalkGradient = Brush.verticalGradient(listOf(Color(0xFFAE0000), Color(0xFFAF0101)))
 private val textPanelActionPadding = 6.dp
@@ -282,7 +282,7 @@ private fun ClipboardPreview(
             val clip = if (hasText) clipboard.primaryClip else null
             preview = clip?.let {
                 (0 until it.itemCount).mapNotNull { index -> it.getItemAt(index).text }
-                    .joinToString("\n").trim().takeIf(String::isNotEmpty)
+                    .joinToString("\n").takeIf(String::isNotEmpty)
             }
         }
         clipboard.addPrimaryClipChangedListener(listener)
@@ -342,47 +342,53 @@ private fun TextDeliveryError(error: DeliveryError) {
 @Composable
 private fun WindowsInputButtons(
     modifier: Modifier,
-    keyboardInFront: Boolean,
     keyboardEnabled: Boolean,
     trackpadEnabled: Boolean,
+    filesEnabled: Boolean,
     onOpenKeyboard: () -> Unit,
     onOpenTrackpad: () -> Unit,
+    onOpenFiles: () -> Unit,
 ) {
     BoxWithConstraints(modifier.widthIn(max = 116.dp).fillMaxWidth()) {
-        val frontSize = maxWidth.coerceAtMost(84.dp)
-        val keyboardSlotSize = frontSize * (72f / 84f)
-        val backSize = keyboardSlotSize * 0.9f
-        val frontIconSize = frontSize * (48f / 84f)
-        val backIconSize = backSize / 2f
-        val keyboardSize = if (keyboardInFront) frontSize else backSize
-        val trackpadSize = if (keyboardInFront) backSize else frontSize
-
-        // Offsets keep the button centers in the original positions when their sizes change.
-        fun buttonPlacement(alignment: Alignment, size: Dp, centerOffset: Dp, inFront: Boolean): Modifier = Modifier
-            .align(alignment)
-            .offset(x = centerOffset, y = -centerOffset)
-            .size(size)
-            .zIndex(if (inFront) 1f else 0f)
-
+        val width = maxWidth
+        val height = maxHeight
+        // On narrow layouts, give the mouse a little more room so the top buttons needn't shrink as much.
+        val mouseSize = (height - width / 2).coerceIn(76.dp, 84.dp).coerceAtMost(width)
+        // The small circles sit against the top corners and the mouse is centered below.
+        // Find the diameter where the horizontal and diagonal edge-to-edge gaps match.
+        var lower = minOf(24.dp, width / 4)
+        var upper = minOf(width / 2, mouseSize)
+        repeat(12) {
+            val diameter = (lower + upper) / 2
+            val radii = (mouseSize + diameter) / 2
+            val horizontalGap = width - diameter * 2
+            val diagonalGap = hypot(((width - diameter) / 2).value, (height - radii).value).dp - radii
+            if (diagonalGap < horizontalGap) lower = diameter else upper = diameter
+        }
+        val smallSize = (lower + upper) / 2
+        WindowsKeyButton(
+            icon = Icons.Filled.AttachFile,
+            label = stringResource(R.string.transfer_title),
+            enabled = filesEnabled,
+            onClick = onOpenFiles,
+            modifier = Modifier.align(Alignment.TopStart).size(smallSize),
+            iconModifier = Modifier.size(smallSize / 2),
+        )
         WindowsKeyButton(
             icon = Icons.Filled.Keyboard,
             label = stringResource(R.string.sync_keyboard),
             enabled = keyboardEnabled,
             onClick = onOpenKeyboard,
-            modifier = buttonPlacement(
-                Alignment.TopEnd, keyboardSize, (keyboardSize - keyboardSlotSize) / 2f, keyboardInFront,
-            ),
-            iconModifier = Modifier.size(if (keyboardInFront) frontIconSize else backIconSize),
+            modifier = Modifier.align(Alignment.TopEnd).size(smallSize),
+            iconModifier = Modifier.size(smallSize / 2),
         )
         WindowsKeyButton(
             icon = Icons.Filled.Mouse,
             label = stringResource(R.string.trackpad_title),
             enabled = trackpadEnabled,
             onClick = onOpenTrackpad,
-            modifier = buttonPlacement(
-                Alignment.BottomStart, trackpadSize, (frontSize - trackpadSize) / 2f, !keyboardInFront,
-            ),
-            iconModifier = Modifier.size(if (keyboardInFront) backIconSize else frontIconSize),
+            modifier = Modifier.align(Alignment.BottomCenter).size(mouseSize).zIndex(1f),
+            iconModifier = Modifier.size(mouseSize * 0.57f),
         )
     }
 }
@@ -400,8 +406,7 @@ internal fun PushToTalk(
     manualWindowsInputSending: Boolean = false,
     onWindowsKey: (KeyStroke) -> Unit = {},
     onOpenTrackpad: () -> Unit = {},
-    windowsKeyboardInFront: Boolean = false,
-    onChangeWindowsKeyboardInFront: (Boolean) -> Unit = {},
+    onOpenFiles: () -> Unit = {},
     windowsKeyFavorites: List<WindowsKeyFavorite> = emptyList(),
     showWindowsKeyFavorites: Boolean = true,
     onChangeWindowsKeyFavorites: ((List<WindowsKeyFavorite>) -> List<WindowsKeyFavorite>) -> Unit = {},
@@ -460,11 +465,11 @@ internal fun PushToTalk(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.weight(1f).padding(start = sidePadding, top = controlsTop), contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(1f).padding(top = controlsTop), contentAlignment = Alignment.Center) {
                 if (listening || canRetry) {
                     FilledTonalIconButton(
                         onClick = onDiscard,
-                        modifier = sideButtonSize,
+                        modifier = Modifier.padding(start = sidePadding).then(sideButtonSize),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = if (releaseAction == ReleaseAction.DISCARD) colors.error else colors.errorContainer,
                             contentColor = if (releaseAction == ReleaseAction.DISCARD) colors.onError else colors.onErrorContainer,
@@ -479,18 +484,15 @@ internal fun PushToTalk(
                 } else if (syncEnabled) {
                     WindowsInputButtons(
                         modifier = Modifier.height(micSize),
-                        keyboardInFront = windowsKeyboardInFront,
                         keyboardEnabled = !finishing,
                         trackpadEnabled = !finishing && !manualWindowsInputSending,
-                        onOpenKeyboard = {
-                            onChangeWindowsKeyboardInFront(true)
-                            keyboardOpen = true
-                        },
+                        filesEnabled = !finishing,
+                        onOpenKeyboard = { keyboardOpen = true },
                         onOpenTrackpad = {
-                            onChangeWindowsKeyboardInFront(false)
                             Dictation.clearWindowsUndo()
                             onOpenTrackpad()
                         },
+                        onOpenFiles = onOpenFiles,
                     )
                 }
             }

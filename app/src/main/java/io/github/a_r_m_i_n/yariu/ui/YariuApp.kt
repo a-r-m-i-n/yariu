@@ -30,6 +30,7 @@ import io.github.a_r_m_i_n.yariu.Haptics
 import io.github.a_r_m_i_n.yariu.KeyboardLanguages
 import io.github.a_r_m_i_n.yariu.Prefs
 import io.github.a_r_m_i_n.yariu.Report
+import io.github.a_r_m_i_n.yariu.TransferActivity
 import io.github.a_r_m_i_n.yariu.WindowsSync
 
 /** Onboarding until the user finishes it, then home. */
@@ -56,6 +57,9 @@ fun YariuApp() {
         onPauseOrDispose {}
     }
     val open = { intent: Intent -> context.startActivity(intent) }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
+        if (files.isNotEmpty()) open(TransferActivity.forPickedFiles(context, files))
+    }
     var micBlocked by rememberSaveable { mutableStateOf(false) }
     // Survives rotation and the trip to the browser.
     var report by rememberSaveable(stateSaver = DraftSaver) { mutableStateOf<Report.Draft?>(null) }
@@ -134,6 +138,7 @@ fun YariuApp() {
                     if (!on) Dictation.stopWindowsDelivery()
                 },
                 pressWindowsKey = Dictation::pressWindowsKey,
+                pickWindowsFiles = { pickFiles.launch(arrayOf("*/*")) },
                 resendTranscript = { Dictation.resendTranscript(context, it) },
                 sendClipboard = { Dictation.sendClipboard(context, it) },
                 finishDictationWithEnter = { Dictation.stop(sendEnter = true) },

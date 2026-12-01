@@ -8,6 +8,7 @@ internal sealed class Tray : ApplicationContext
     private readonly NotifyIcon icon;
     private readonly ContextMenuStrip menu;
     private Pairing? pairing;
+    private bool confirmingExit;
     private bool exiting;
 
     public Tray(DevicesWindow window)
@@ -15,6 +16,7 @@ internal sealed class Tray : ApplicationContext
         this.window = window;
         // Application.Run would show the window automatically if it were the MainForm.
         window.FormClosed += (_, _) => ExitThread();
+        window.ExitRequested += (_, _) => ExitYariu();
         window.FormClosing += (_, args) =>
         {
             if (exiting || pairing == null || args.CloseReason != CloseReason.UserClosing) return;
@@ -33,6 +35,9 @@ internal sealed class Tray : ApplicationContext
         });
         menu.Items.Add("Allowed devices…", null, (_, _) => ShowDevices());
         menu.Items.Add(pair);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Settings…", null, (_, _) => window.ShowSettings());
+        menu.Items.Add("Info…", null, (_, _) => window.ShowInfo());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit Yariu", null, (_, _) => ExitYariu());
         menu.Opening += (_, _) =>
@@ -87,7 +92,21 @@ internal sealed class Tray : ApplicationContext
 
     private void ExitYariu()
     {
+        if (exiting || confirmingExit) return;
+        confirmingExit = true;
+        DialogResult answer;
+        try
+        {
+            IWin32Window? owner = window.OpenDialog ?? (window.Visible ? window : null);
+            answer = MessageBox.Show(owner,
+                "Exit Yariu? Paired devices will lose access until you start Yariu again.",
+                "Exit Yariu", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        }
+        finally { confirmingExit = false; }
+        if (answer != DialogResult.Yes) return;
+
         exiting = true;
+        window.OpenDialog?.Close();
         window.ClosePairing();
         window.Close();
     }

@@ -50,7 +50,21 @@
     <string name="clipboard_empty">The clipboard is empty.</string>
     <string name="clipboard_no_text">There is no text in the clipboard.</string>
     <string name="clipboard_clear">Clear</string>
-    <string name="clipboard_send">Send</string>
+    <string name="clipboard_send">Paste on Windows</string>
+    <string name="transfer_title">Send files to Windows</string>
+    <string name="transfer_unnamed_file">File</string>
+    <string name="transfer_no_files">No files were shared. To paste clipboard text, use the Clipboard tab in Yariu.</string>
+    <string name="transfer_pair_first">Pair a Windows PC in Yariu before sending files.</string>
+    <string name="transfer_choose_pc">Choose a Windows PC</string>
+    <string name="transfer_send">Send</string>
+    <string name="transfer_close">Close</string>
+    <string name="transfer_file_saved">Saved</string>
+    <string name="transfer_file_sending">Sending</string>
+    <string name="transfer_saved_count">Files saved on Windows: %1$d of %2$d</string>
+    <string name="transfer_canceled">Transfer interrupted. The last file may have arrived without confirmation.</string>
+    <string name="transfer_too_large">This file exceeds the 2 GiB limit.</string>
+    <string name="transfer_windows_save_failed">Windows could not save the file. Check Yariu’s destination folder and available disk space.</string>
+    <string name="transfer_phone_read_failed">Yariu could not read this file on the phone.</string>
     <string name="clipboard_sent">Clipboard text sent to Windows</string>
     <string name="version">Version %1$s</string>
 
@@ -61,7 +75,6 @@
     <string name="privacy">Privacy</string>
     <string name="privacy_hint">Google receives your audio, dictation languages, phone model and Android build number</string>
     <string name="licence">Licences</string>
-    <string name="source">Source code</string>
     <string name="report_problem">Report a problem</string>
     <string name="report_problem_hint">Review the details before reporting on GitHub</string>
     <string name="report_intro">Review before posting publicly on GitHub. The log contains no dictated words.</string>
@@ -222,6 +235,9 @@
     <string name="report_test_sending">Asking Google…</string>
     <string name="report_test_heard">Google answered: %1$s</string>
     <string name="report_test_failed">Google didn\'t answer: %1$s</string>
-    <string name="about_name">Yariu — Yet Another Remote Input Utility</string>
+    <string name="about_name_expansion">Yet Another Remote Input Utility</string>
+    <string name="about_version">Version: %1$s</string>
+    <string name="about_credits">Author: Armin Vieweg\nBased on Burble by Tom Vaucourt\nLicense: GPL-3.0</string>
+    <string name="about_source">Source code on GitHub</string>
     <string name="about_disclaimer">Yariu is not affiliated with Google. Your dictation audio goes to Google\'s servers, through a service Google has not opened to other apps, and it may stop working at any time.</string>
 </resources>

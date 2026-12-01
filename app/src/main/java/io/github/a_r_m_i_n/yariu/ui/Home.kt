@@ -1,6 +1,7 @@
 package io.github.a_r_m_i_n.yariu.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.clickable
@@ -20,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.History
@@ -57,6 +57,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -67,6 +75,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.annotation.StringRes
+import androidx.core.graphics.drawable.toBitmap
 import io.github.a_r_m_i_n.yariu.Dictation
 import io.github.a_r_m_i_n.yariu.R
 import io.github.a_r_m_i_n.yariu.Report
@@ -94,6 +103,7 @@ class HomeActions(
     val saveEditedTranscript: (String) -> Boolean = { false },
     val selectTranscript: (String) -> Boolean = { false },
     val sendClipboard: (String) -> Unit = {},
+    val pickWindowsFiles: () -> Unit = {},
 ) {
     companion object {
         val None = HomeActions({}, {}, {})
@@ -259,10 +269,7 @@ fun Home(
                                 manualWindowsInputSending = manualWindowsInputSending,
                                 onWindowsKey = actions.pressWindowsKey,
                                 onOpenTrackpad = { open(Page.TRACKPAD) },
-                                windowsKeyboardInFront = settings.windowsKeyboardInFront,
-                                onChangeWindowsKeyboardInFront = { inFront ->
-                                    set { it.copy(windowsKeyboardInFront = inFront) }
-                                },
+                                 onOpenFiles = actions.pickWindowsFiles,
                                 windowsKeyFavorites = settings.windowsKeyFavorites,
                                 showWindowsKeyFavorites = settings.showWindowsKeyFavorites,
                                 onChangeWindowsKeyFavorites = { change ->
@@ -520,6 +527,12 @@ private fun ThemeMode.label() = when (this) {
 
 @Composable
 private fun About(version: String, actions: HomeActions, onLicences: () -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val iconSize = 48.dp
+    val iconPixels = with(LocalDensity.current) { iconSize.roundToPx() }
+    val appIcon = remember(context, iconPixels) {
+        context.getDrawable(R.mipmap.ic_launcher)?.toBitmap(iconPixels, iconPixels)?.asImageBitmap()
+    }
     val rows = listOf(
         linkRow(Icons.Outlined.BugReport, stringResource(R.string.report_problem), stringResource(R.string.report_problem_hint)) {
             actions.reportProblem()
@@ -528,23 +541,36 @@ private fun About(version: String, actions: HomeActions, onLicences: () -> Unit,
             actions.openUrl("$SOURCE#what-leaves-your-phone")
         },
         linkRow(Icons.Outlined.Gavel, stringResource(R.string.licence), null, onLicences),
-        linkRow(Icons.Outlined.Code, stringResource(R.string.source), SOURCE.removePrefix("https://")) {
-            actions.openUrl(SOURCE)
-        },
     )
     SubScreen(stringResource(R.string.section_about), onBack) {
         item {
-            Text(
-                stringResource(R.string.about_name),
-                Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                stringResource(R.string.version, version),
-                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (appIcon != null) {
+                        Image(appIcon, contentDescription = null, modifier = Modifier.size(iconSize))
+                    }
+                    Column {
+                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall)
+                        Text(stringResource(R.string.about_name_expansion), style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.about_version, version), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                Text(stringResource(R.string.about_credits), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyMedium)
+                val source = stringResource(R.string.about_source)
+                val linkColor = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                    Color(0xFFFF8A80)
+                } else {
+                    Color(0xFF930000)
+                }
+                val linkStyle = TextLinkStyles(style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))
+                Text(
+                    buildAnnotatedString {
+                        withLink(LinkAnnotation.Url(SOURCE, linkStyle) { actions.openUrl(SOURCE) }) { append(source) }
+                    },
+                    Modifier.padding(top = 12.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         }
         item { Group(rows) }
         item {

@@ -49,7 +49,6 @@ data class Settings(
     val windowsKeyFavorites: List<WindowsKeyFavorite> =
         listOf(WindowsKey.TAB, WindowsKey.ESCAPE, WindowsKey.BACKSPACE).map { WindowsKeyFavorite(WindowsSync.KeyStroke(it)) },
     val showWindowsKeyFavorites: Boolean = true,
-    val windowsKeyboardInFront: Boolean = false,
     val recognitionMode: RecognitionMode = RecognitionMode.AUTOMATIC,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
 )
@@ -135,7 +134,6 @@ object Prefs {
             .remove("showFavoriteKeySymbols")
             .remove("showWindowsKeyboardButton")
             .putBoolean("showWindowsKeyFavorites", next.showWindowsKeyFavorites)
-            .putBoolean("windowsKeyboardInFront", next.windowsKeyboardInFront)
         if (limited != history) editor.putHistory(limited)
         editor.apply()
         _transcriptHistory.value = limited
@@ -204,7 +202,6 @@ object Prefs {
             transcriptHistoryLimit = sp.getInt("transcriptHistoryLimit", d.transcriptHistoryLimit).coerceIn(TRANSCRIPT_HISTORY_LIMIT),
             windowsKeyFavorites = favorites,
             showWindowsKeyFavorites = sp.getBoolean("showWindowsKeyFavorites", d.showWindowsKeyFavorites),
-            windowsKeyboardInFront = sp.getBoolean("windowsKeyboardInFront", d.windowsKeyboardInFront),
         )
     }
 }

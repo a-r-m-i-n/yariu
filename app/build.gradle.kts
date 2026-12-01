@@ -32,7 +32,7 @@ android {
         minSdk = 33
         targetSdk = 36
         // Release builds pass -PversionName from the tag (v1.2.3 gives 1.2.3).
-        val version = providers.gradleProperty("versionName").orNull ?: "0.1.0"
+        val version = providers.gradleProperty("versionName").orNull ?: "1.0.0"
         versionName = version
         // 1.2.3 is 10203: versionCode must increase for Android app updates.
         versionCode = version.substringBefore('-').split('.').map { it.toInt() }

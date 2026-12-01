@@ -56,6 +56,7 @@ object Dictation {
         WINDOWS_UNPAIRED, WINDOWS_TARGET_CHANGED, WINDOWS_OFFLINE, WINDOWS_NO_CONFIRMATION, WINDOWS_IDENTITY_CHANGED,
         WINDOWS_BLUETOOTH_PERMISSION, WINDOWS_BLUETOOTH_OFF, WINDOWS_BLUETOOTH_OFFLINE,
         WINDOWS_NO_TARGET, WINDOWS_TOO_LONG, WINDOWS_UNSUPPORTED_TEXT, WINDOWS_INPUT_FAILED, WINDOWS_FAILED,
+        WINDOWS_FILE_READ_FAILED,
         WINDOWS_INVALID_QR, WINDOWS_UPDATE_REQUIRED, WINDOWS_CLIPBOARD_BUSY, WINDOWS_FOLLOWUP_ENTER_FAILED,
         WINDOWS_UNDO_UNAVAILABLE, WINDOWS_UNDO_FAILED,
     }
@@ -146,17 +147,17 @@ object Dictation {
 
     fun sendClipboard(context: Context, text: String) {
         if (text.isEmpty()) return
-        sendManualWindowsText(context, text, R.string.clipboard_sent)
+        sendManualWindowsText(context, text, R.string.clipboard_sent, clipboard = true)
     }
 
-    private fun sendManualWindowsText(context: Context, text: String, @StringRes successMessage: Int) {
+    private fun sendManualWindowsText(context: Context, text: String, @StringRes successMessage: Int, clipboard: Boolean = false) {
         if (!Prefs.settings.value.syncTranscript || !canSendWindowsInput() ||
             WindowsSync.targets.value.active == null
         ) return
         clearWindowsUndo()
         val app = context.applicationContext
         sendManualWindowsInput {
-            val delivery = WindowsSync.send(text)
+            val delivery = WindowsSync.send(text, clipboard = clipboard)
             if (delivery.error == null) {
                 offerWindowsUndo(delivery.undo)
                 Toast.makeText(app, successMessage, Toast.LENGTH_SHORT).show()
@@ -570,6 +571,7 @@ internal fun Dictation.ErrorKind.message() = when (this) {
     Dictation.ErrorKind.WINDOWS_UNSUPPORTED_TEXT -> R.string.sync_unsupported_text
     Dictation.ErrorKind.WINDOWS_INPUT_FAILED -> R.string.sync_input_failed
     Dictation.ErrorKind.WINDOWS_FAILED -> R.string.sync_failed
+    Dictation.ErrorKind.WINDOWS_FILE_READ_FAILED -> R.string.transfer_phone_read_failed
     Dictation.ErrorKind.WINDOWS_FOLLOWUP_ENTER_FAILED -> R.string.sync_followup_enter_failed
     Dictation.ErrorKind.WINDOWS_UNDO_UNAVAILABLE -> R.string.sync_undo_unavailable
     Dictation.ErrorKind.WINDOWS_UNDO_FAILED -> R.string.sync_undo_failed

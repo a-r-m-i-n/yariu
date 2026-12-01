@@ -48,10 +48,8 @@ internal sealed class BluetoothReceiver(int port, CancellationToken stopping, bo
             using var network = local.GetStream();
             using var fromRadio = radio.InputStream.AsStreamForRead(bufferSize: 0);
             using var toRadio = radio.OutputStream.AsStreamForWrite(bufferSize: 0);
-            var upload = trackpad ? ForwardWithIdleTimeoutAsync(fromRadio, network, session)
-                : fromRadio.CopyToAsync(network, session.Token);
-            var download = trackpad ? ForwardWithIdleTimeoutAsync(network, toRadio, session)
-                : network.CopyToAsync(toRadio, session.Token);
+            var upload = ForwardWithIdleTimeoutAsync(fromRadio, network, session);
+            var download = ForwardWithIdleTimeoutAsync(network, toRadio, session);
             await Task.WhenAny(upload, download);
             session.Cancel();
             await Task.WhenAll(upload, download);
@@ -71,7 +69,7 @@ internal sealed class BluetoothReceiver(int port, CancellationToken stopping, bo
             int read = await source.ReadAsync(buffer.AsMemory(), session.Token);
             if (read == 0) return;
             await destination.WriteAsync(buffer.AsMemory(0, read), session.Token);
-            // WebSocket traffic and heartbeats keep an active trackpad session open.
+            // Transfers and trackpad heartbeats may keep the session active indefinitely.
             session.CancelAfter(IdleTimeout);
         }
     }

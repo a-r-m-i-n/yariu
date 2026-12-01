@@ -15,11 +15,13 @@
     <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="Yariu.ico" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" GeneratePathProperty="true" />
     <PackageReference Include="QRCoder" Version="1.9.0" GeneratePathProperty="true" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.15" GeneratePathProperty="true" />
   </ItemGroup>
   <Target Name="PublishLicences" AfterTargets="Publish">
     <Copy SourceFiles="../LICENSE" DestinationFiles="$(PublishDir)licenses/Yariu-GPL-3.0.txt" />
+    <Copy SourceFiles="$(PkgMicrosoft_Toolkit_Uwp_Notifications)/License.md" DestinationFiles="$(PublishDir)licenses/Toolkit-Notifications-MIT.txt" />
     <Copy SourceFiles="$(PkgQRCoder)/LICENSE.txt" DestinationFiles="$(PublishDir)licenses/QRCoder-MIT.txt" />
     <Copy SourceFiles="$(PkgSystem_Security_Cryptography_ProtectedData)/THIRD-PARTY-NOTICES.TXT"
           DestinationFiles="$(PublishDir)licenses/ProtectedData-THIRD-PARTY-NOTICES.txt" />

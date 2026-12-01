@@ -26,6 +26,7 @@ import okhttp3.EventListener
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -307,7 +308,7 @@ object WindowsSync {
 
     internal data class TranscriptDelivery(val error: DeliveryError? = null, val undo: UndoOffer? = null)
 
-    internal suspend fun send(text: String, thenEnter: Boolean = false): TranscriptDelivery {
+    internal suspend fun send(text: String, thenEnter: Boolean = false, clipboard: Boolean = false): TranscriptDelivery {
         val bytes = text.toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_BYTES) return TranscriptDelivery(DeliveryError(Dictation.ErrorKind.WINDOWS_TOO_LONG))
         val pc = receiver ?: return TranscriptDelivery(DeliveryError(Dictation.ErrorKind.WINDOWS_UNPAIRED))
@@ -317,10 +318,16 @@ object WindowsSync {
         val undoSeconds = settings.windowsUndoSeconds
         val query = buildList {
             if (id != null) add("undo=$id&undoSeconds=$undoSeconds")
-            if (settings.windowsAutoSpacing) add("autoSpacing=1")
+            if (!clipboard && settings.windowsAutoSpacing) add("autoSpacing=1")
         }
-        val endpoint = if (query.isEmpty()) "transcript" else query.joinToString("&", prefix = "transcript?")
-        val input = requestInput(pc, endpoint, bytes)
+        val path = if (clipboard) "clipboard-paste" else "transcript"
+        val endpoint = if (query.isEmpty()) path else query.joinToString("&", prefix = "$path?")
+        var input = requestInput(pc, endpoint, bytes)
+        // An older receiver can still paste clipboard text with spacing disabled.
+        if (clipboard && input.reply.code == 404 && text.isNotBlank()) {
+            val legacy = endpoint.replaceFirst(path, "transcript")
+            input = InputReply(input.route, request(pc, input.route, legacy, bytes), input.firstTransport)
+        }
         input.error()?.let { return TranscriptDelivery(it) }
         if (thenEnter && (_targets.value.revision != revision ||
                 request(pc, input.route, KeyStroke.ENTER.endpoint, ByteArray(0)).inputError() != null)) {
@@ -344,6 +351,30 @@ object WindowsSync {
     internal suspend fun pressKey(key: KeyStroke): DeliveryError? {
         val pc = receiver ?: return DeliveryError(Dictation.ErrorKind.WINDOWS_UNPAIRED)
         return requestInput(pc, key.endpoint, ByteArray(0)).error()
+    }
+
+    internal data class FileDelivery(val message: Int? = null, val connectionError: DeliveryError? = null) {
+        fun error(context: Context): String? = message?.let(context::getString) ?: connectionError?.message(context)
+    }
+
+    internal suspend fun sendFile(
+        targetId: String, name: String, body: RequestBody, batch: UUID?, last: Boolean,
+    ): FileDelivery {
+        val pc = receivers.firstOrNull { it.fingerprint == targetId }
+            ?: return FileDelivery(connectionError = DeliveryError(Dictation.ErrorKind.WINDOWS_UNPAIRED))
+        val endpoint = "files?name=${Uri.encode(name)}" + if (batch == null) "" else "&batch=$batch&last=${if (last) 1 else 0}"
+        val input = requestWithFallback(pc, endpoint, body, file = true)
+        return when (input.reply.code) {
+            204 -> FileDelivery()
+            413 -> FileDelivery(message = R.string.transfer_too_large)
+            507 -> FileDelivery(message = R.string.transfer_windows_save_failed)
+            else -> FileDelivery(connectionError = input.error())
+        }
+    }
+
+    internal suspend fun finishFileBatch(targetId: String, batch: UUID) {
+        val pc = receivers.firstOrNull { it.fingerprint == targetId } ?: return
+        requestInput(pc, "files/batch/$batch/finish", ByteArray(0))
     }
 
     internal fun trackpad() = flow<TrackpadState> {
@@ -466,14 +497,19 @@ object WindowsSync {
         fun error() = reply.inputError()?.let(::deliveryError)
     }
 
-    private suspend fun requestInput(pc: Receiver, endpoint: String, bytes: ByteArray): InputReply {
+    private suspend fun requestInput(pc: Receiver, endpoint: String, bytes: ByteArray): InputReply =
+        requestWithFallback(pc, endpoint, bytes.toRequestBody(plainText))
+
+    private suspend fun requestWithFallback(
+        pc: Receiver, endpoint: String, body: RequestBody, file: Boolean = false,
+    ): InputReply {
         val routes = routes(pc)
         val first = routes.first()
-        val reply = request(pc, first, endpoint, bytes)
+        val reply = request(pc, first, endpoint, body, file = file)
         val fallback = routes.getOrNull(1)
         // Input isn't idempotent. A lost response or a Windows rejection is not a connection failure.
         if (fallback != null && reply.canFallback()) {
-            return InputReply(fallback, request(pc, fallback, endpoint, bytes), first.transport)
+            return InputReply(fallback, request(pc, fallback, endpoint, body, file = file), first.transport)
         }
         return InputReply(first, reply)
     }
@@ -549,15 +585,19 @@ object WindowsSync {
 
     private suspend fun request(
         pc: Receiver, route: Route, endpoint: String, bytes: ByteArray, previousKey: String? = null,
+    ): Reply = request(pc, route, endpoint, bytes.toRequestBody(plainText), previousKey)
+
+    private suspend fun request(
+        pc: Receiver, route: Route, endpoint: String, body: RequestBody, previousKey: String? = null, file: Boolean = false,
     ): Reply {
         val headersStarted = AtomicBoolean()
         if (route.transport == Transport.NETWORK) {
             val network = checkNotNull(pc.network)
-            return post(pc, route, network.address, network.port, endpoint, bytes, 7, previousKey, headersStarted)
+            return post(pc, route, network.address, network.port, endpoint, body, 7, previousKey, headersStarted, file)
         }
         return try {
             BluetoothTunnel.withConnection(context, checkNotNull(pc.bluetooth)) { port ->
-                val reply = post(pc, route, BluetoothTunnel.HOST, port, endpoint, bytes, 20, previousKey, headersStarted)
+                val reply = post(pc, route, BluetoothTunnel.HOST, port, endpoint, body, 20, previousKey, headersStarted, file)
                 if (reply.error == Dictation.ErrorKind.WINDOWS_OFFLINE) {
                     Reply(error = Dictation.ErrorKind.WINDOWS_BLUETOOTH_OFFLINE)
                 } else reply
@@ -571,13 +611,14 @@ object WindowsSync {
     }
 
     private suspend fun post(
-        pc: Receiver, route: Route, host: String, port: Int, endpoint: String, bytes: ByteArray, timeoutSeconds: Long,
-        previousKey: String?, headersStarted: AtomicBoolean,
+        pc: Receiver, route: Route, host: String, port: Int, endpoint: String, body: RequestBody, timeoutSeconds: Long,
+        previousKey: String?, headersStarted: AtomicBoolean, file: Boolean,
     ): Reply =
         suspendCancellableCoroutine { continuation ->
             val client = clientBuilder(pc, host, route.wifi)
-                .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
-                .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                .callTimeout(if (file) 0 else timeoutSeconds, TimeUnit.SECONDS)
+                .readTimeout(if (file) 25 else timeoutSeconds, TimeUnit.SECONDS)
+                .apply { if (file) writeTimeout(25, TimeUnit.SECONDS) }
                 .eventListener(object : EventListener() {
                     override fun requestHeadersStart(call: Call) { headersStarted.set(true) }
                 })
@@ -586,18 +627,22 @@ object WindowsSync {
                 Request.Builder().url("https://$host:$port/v1/$endpoint")
                     .header("Authorization", "Bearer ${pc.secret}")
                     .apply {
+                        if (file) header("Expect", "100-continue")
                         if (endpoint == "pair") {
                             header("Yariu-Sender-Name", Uri.encode(Build.MODEL.take(64)))
                             previousKey?.let { header("Yariu-Existing-Key", it) }
                         }
                     }
-                    .post(bytes.toRequestBody(plainText))
+                    .post(body)
                     .build(),
             )
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    continuation.resume(Reply(error = networkError(e, headersStarted.get())))
+                    client.connectionPool.evictAll()
+                    val kind = if (e is TransferSourceException) Dictation.ErrorKind.WINDOWS_FILE_READ_FAILED
+                        else networkError(e, headersStarted.get())
+                    continuation.resume(Reply(error = kind))
                 }
 
                 override fun onResponse(call: Call, response: Response) {

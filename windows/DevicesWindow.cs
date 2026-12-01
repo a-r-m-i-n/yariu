@@ -13,11 +13,11 @@ internal sealed class DevicesWindow : Form
     };
     private readonly Button add = new()
     {
-        AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Text = "Pair Device…", Enabled = false,
+        Text = "Pair Device…", Enabled = false,
     };
     private readonly Button remove = new()
     {
-        AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Text = "Remove access…", Enabled = false,
+        Text = "Remove access…", Enabled = false,
     };
     private readonly DataGridView devices = new()
     {
@@ -34,58 +34,109 @@ internal sealed class DevicesWindow : Form
     };
 
     private readonly CancellationToken stopping;
+    private readonly FileTransfers files;
+    private readonly Font heading;
     private Pairing? pairing;
     private X509Certificate2? identity;
     private PairingDialog? pairingDialog;
     private SettingsDialog? settingsDialog;
+    private InfoDialog? infoDialog;
     private int port;
     private bool configuringFirewall;
     private string? firewallResult;
     private string? bluetoothAddress;
     private string bluetoothStatus = "Checking Bluetooth…";
 
-    public DevicesWindow(CancellationToken stopping)
+    public event EventHandler? ExitRequested;
+    public Form? OpenDialog => (Form?)settingsDialog ?? infoDialog;
+
+    public DevicesWindow(CancellationToken stopping, FileTransfers files)
     {
         this.stopping = stopping;
+        this.files = files;
         SuspendLayout();
         Text = "Allowed devices · Yariu";
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(600, 380);
+        ClientSize = new Size(660, 420);
+        heading = new Font(Font.FontFamily, 20, FontStyle.Bold);
+        devices.BackgroundColor = SystemColors.Window;
+        devices.BorderStyle = BorderStyle.None;
+        devices.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+        devices.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
+        devices.EnableHeadersVisualStyles = false;
+        devices.GridColor = SystemColors.ControlLight;
+        devices.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
+        {
+            BackColor = SystemColors.Control,
+            ForeColor = SystemColors.ControlText,
+            SelectionBackColor = SystemColors.Control,
+            SelectionForeColor = SystemColors.ControlText,
+            Padding = new Padding(8, 4, 8, 4),
+        };
+        devices.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+        devices.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
+        devices.DefaultCellStyle.Padding = new Padding(8, 5, 8, 5);
         devices.Columns.AddRange(
             new DataGridViewTextBoxColumn { HeaderText = "Device", FillWeight = 46, MinimumWidth = 145 },
             new DataGridViewTextBoxColumn { HeaderText = "Local network", FillWeight = 27, MinimumWidth = 110 },
             new DataGridViewTextBoxColumn { HeaderText = "Bluetooth", FillWeight = 27, MinimumWidth = 110 });
         devices.SelectionChanged += (_, _) => remove.Enabled = SelectedDevice != null;
 
-        var content = new TableLayoutPanel { ColumnCount = 1, RowCount = 6, Dock = DockStyle.Fill, Padding = new Padding(16) };
+        var content = new TableLayoutPanel { ColumnCount = 1, RowCount = 7, Dock = DockStyle.Fill, Padding = new Padding(20) };
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        content.Controls.Add(new Label { Text = "Allowed devices", AutoSize = true, Font = heading }, 0, 0);
         content.Controls.Add(new Label
         {
-            Text = "These devices can send text and control the keyboard and mouse.",
+            Text = "These devices can send text and files and control the keyboard and mouse.",
             AutoSize = true, Dock = DockStyle.Fill,
-        }, 0, 0);
-        content.Controls.Add(status, 0, 1);
-        content.Controls.Add(firewallWarning, 0, 2);
-        content.Controls.Add(devices, 0, 3);
-        content.Controls.Add(legacyHint, 0, 4);
-        var settings = new Button { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Text = "Settings…" };
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
-        buttons.Controls.AddRange([add, remove, settings]);
-        content.Controls.Add(buttons, 0, 5);
+        }, 0, 1);
+        content.Controls.Add(status, 0, 2);
+        content.Controls.Add(firewallWarning, 0, 3);
+        devices.Margin = new Padding(0, 12, 0, 0);
+        content.Controls.Add(devices, 0, 4);
+        content.Controls.Add(legacyHint, 0, 5);
+        var settings = new Button { Text = "Settings…" };
+        var info = new Button { Text = "Info…" };
+        var exit = new Button { Text = "Exit Yariu" };
+        var actions = new TableLayoutPanel
+        {
+            AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Margin = new Padding(0, 12, 0, 0),
+        };
+        actions.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        float[] widths = [23, 27, 8, 15, 11, 16];
+        foreach (float width in widths) actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, width));
+        Button[] buttons = [add, remove, settings, info, exit];
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            Button button = buttons[i];
+            button.Dock = DockStyle.Fill;
+            button.Margin = i is 1 or 4 ? Padding.Empty : new Padding(0, 0, 6, 0);
+            actions.Controls.Add(button, i < 2 ? i : i + 1, 0);
+        }
+        content.Controls.Add(actions, 0, 6);
         Controls.Add(content);
 
         add.Click += (_, _) => ShowPairing();
         remove.Click += (_, _) => RemoveDevice();
         settings.Click += (_, _) => ShowSettings();
+        info.Click += (_, _) => ShowInfo();
+        exit.Click += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
         ResumeLayout(false);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing) heading?.Dispose();
     }
 
     protected override void OnLoad(EventArgs e)
@@ -114,20 +165,37 @@ internal sealed class DevicesWindow : Form
             Math.Clamp(Top, workArea.Top, workArea.Bottom - height), width, height);
     }
 
-    private void ShowSettings()
+    public void ShowSettings()
     {
-        using var dialog = new SettingsDialog { Icon = Icon };
+        if (OpenDialog is { } open) { open.Activate(); return; }
+        using var dialog = new SettingsDialog(files) { Icon = Icon };
         settingsDialog = dialog;
         dialog.ConfigureFirewallRequested += (_, _) => _ = ConfigureFirewallAsync();
         UpdateFirewallSettings();
         try
         {
-            dialog.ShowDialog(this);
+            ShowAppDialog(dialog);
         }
         finally
         {
             settingsDialog = null;
         }
+    }
+
+    public void ShowInfo()
+    {
+        if (OpenDialog is { } open) { open.Activate(); return; }
+        using var dialog = new InfoDialog(Icon ?? SystemIcons.Application);
+        infoDialog = dialog;
+        try { ShowAppDialog(dialog); }
+        finally { infoDialog = null; }
+    }
+
+    private void ShowAppDialog(Form dialog)
+    {
+        if (!Visible || WindowState == FormWindowState.Minimized)
+            dialog.StartPosition = FormStartPosition.CenterScreen;
+        dialog.ShowDialog(this);
     }
 
     private void UpdateFirewallSettings()

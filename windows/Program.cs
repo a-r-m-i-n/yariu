@@ -14,6 +14,7 @@ internal static class Program
     private static void Main()
     {
         ApplicationConfiguration.Initialize();
+        Application.SetColorMode(SystemColorMode.System);
         using var instance = new Mutex(false, @"Local\Yariu.TranscriptReceiver", out bool firstInstance);
         if (!firstInstance)
         {
@@ -39,10 +40,14 @@ internal static class Program
             using var startupDeadline = new System.Windows.Forms.Timer { Interval = 15_000 };
             using var iconStream = typeof(Program).Assembly.GetManifestResourceStream("Yariu.ico")!;
             using var appIcon = new Icon(iconStream);
-            using var window = new DevicesWindow(stopping.Token) { Icon = appIcon };
+            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yariu");
+            Directory.CreateDirectory(directory);
+            using var files = new FileTransfers(directory);
+            using var window = new DevicesWindow(stopping.Token, files) { Icon = appIcon };
             using var tray = new Tray(window);
             using var clipboard = new TranscriptClipboard();
             _ = window.Handle;
+            using var fileNotifications = new FileNotifications(window, files, directory);
             startupDeadline.Tick += (_, _) =>
             {
                 startupDeadline.Stop();
@@ -61,7 +66,8 @@ internal static class Program
             {
                 tray.ShowIcon();
                 startupDeadline.Start();
-                receiver = Task.Run(() => RunReceiverAsync(tray, window, clipboard, startupDeadline, startup.Token, stopping.Token));
+                receiver = Task.Run(() => RunReceiverAsync(tray, window, clipboard, files, directory,
+                    startupDeadline, startup.Token, stopping.Token));
                 Application.Run(tray);
             }
             finally
@@ -80,14 +86,13 @@ internal static class Program
     }
 
     private static async Task RunReceiverAsync(Tray tray, DevicesWindow window, TranscriptClipboard clipboard,
-        System.Windows.Forms.Timer startupDeadline, CancellationToken startup, CancellationToken stopping)
+        FileTransfers files, string directory, System.Windows.Forms.Timer startupDeadline,
+        CancellationToken startup, CancellationToken stopping)
     {
         string stage = "load the saved pairing and TLS certificate";
         try
         {
             await window.InvokeAsync(() => window.SetStatus("Loading the saved pairing and TLS certificate…"), startup);
-            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yariu");
-            Directory.CreateDirectory(directory);
             var pairing = new Pairing(directory);
             using X509Certificate2 identity = Pairing.LoadIdentity(directory);
 
@@ -123,7 +128,7 @@ internal static class Program
             {
                 string status = port == 0 ? "Asking Windows for a free TCP port…" : $"Opening TCP port {port}…";
                 await window.InvokeAsync(() => window.SetStatus(status), startup);
-                var candidate = Receiver.Create(pairing, identity, port, (mode, text, autoSpacing, undo, sender, canceled) =>
+                var candidate = Receiver.Create(pairing, identity, port, files, (mode, text, autoSpacing, undo, sender, canceled) =>
                     window.InvokeAsync<(int Status, int? UndoCount)>(async token =>
                     {
                         token.ThrowIfCancellationRequested();
