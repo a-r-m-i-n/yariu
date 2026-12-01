@@ -1,4 +1,4 @@
-# Release (RELEASING.md). A pushed v* tag lints and builds the release APK, signs it with the
+# Release (RELEASING.md). A pushed android-v* tag lints and builds the release APK, signs it with the
 # key in the repository's YARIU_* secrets, checks the certificate against docs/install.md, and
 # attaches yariu-<version>.apk and its SHA-256 to a DRAFT release. The maintainer publishes it by hand:
 # nothing here ever publishes. Android installs updates only if the APK is signed with the
@@ -7,11 +7,11 @@
 # Without the secrets a tag push stops in the first job and says so. Run by hand (workflow_dispatch)
 # it is a dry run that never touches releases: signed and checked if the secrets are there, else
 # unsigned. Its APK is kept 3 days as the run's "release" artifact, a test build to install by hand.
-name: Release
+name: Android release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["android-v*"]
   workflow_dispatch:
     inputs:
       version:
@@ -54,10 +54,10 @@ jobs:
           YARIU_KEY_ALIAS: ${{ secrets.YARIU_KEY_ALIAS }}
           YARIU_KEY_PASSWORD: ${{ secrets.YARIU_KEY_PASSWORD }}
         run: |
-          if [ "$EVENT" = push ]; then version="${TAG#v}"; else version="$INPUT_VERSION"; fi
+          if [ "$EVENT" = push ]; then version="${TAG#android-v}"; else version="$INPUT_VERSION"; fi
           # versionCode is major*10000 + minor*100 + patch (app/build.gradle.kts).
           if ! [[ "$version" =~ ^[0-9]+\.([0-9]{1,2})\.([0-9]{1,2})$ ]]; then
-            echo "::error::'$version' is not a release version: tags are vMAJOR.MINOR.PATCH, minor and patch below 100 (RELEASING.md)"
+            echo "::error::'$version' is not an Android release version: tags are android-vMAJOR.MINOR.PATCH, minor and patch below 100 (RELEASING.md)"
             exit 1
           fi
           missing=""
@@ -223,10 +223,18 @@ jobs:
             gh release upload "$TAG" "$apk" "$apk.sha256" --clobber
             gh release edit "$TAG" --notes-file notes.md
           else
-            gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" --jq .body > notes.md
-            printf '\n' >> notes.md
+            # Use an Android release as the baseline, including legacy vX.Y.Z releases.
+            previous="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+              --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^(android-)?v[0-9]+\\.[0-9]+\\.[0-9]+$"))' \
+              | sed -n '1p')"
+            : > notes.md
+            if [ -n "$previous" ]; then
+              gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" \
+                -f previous_tag_name="$previous" --jq .body > notes.md
+              printf '\n' >> notes.md
+            fi
             cat dist/fingerprint.md >> notes.md
-            gh release create "$TAG" "$apk" "$apk.sha256" --draft --verify-tag --title "Yariu $VERSION" --notes-file notes.md
+            gh release create "$TAG" "$apk" "$apk.sha256" --draft --verify-tag --latest --title "Yariu Android $VERSION" --notes-file notes.md
           fi
           url="$(gh release view "$TAG" --json url --jq .url)"
           echo "Draft release: $url. Check it, then publish it by hand." >> "$GITHUB_STEP_SUMMARY"

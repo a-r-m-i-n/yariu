@@ -2,7 +2,7 @@
 
 Yariu needs Android 13 or later. Its package ID is `io.github.a_r_m_i_n.yariu`. It installs separately from Burble and starts with its own settings and pairings.
 
-1. Once the first release is published, download `yariu-<version>.apk` from [Yariu Releases](https://github.com/a-r-m-i-n/yariu/releases), or add `https://github.com/a-r-m-i-n/yariu` to [Obtainium](https://github.com/ImranR98/Obtainium).
+1. Download `yariu-<version>.apk` from an Android release on [Yariu Releases](https://github.com/a-r-m-i-n/yariu/releases), or add `https://github.com/a-r-m-i-n/yariu` to [Obtainium](https://github.com/ImranR98/Obtainium). In Obtainium, set **Filter release titles by regular expression** to `^Yariu (Android )?[0-9]` and leave **Fallback to older releases** enabled so Windows releases are skipped.
 2. Open Yariu and tap **Allow microphone**. Grant the microphone permission to go straight to the home screen.
 
 ## If Play Protect asks to scan the app

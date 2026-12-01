@@ -1,8 +1,14 @@
 # Releasing
 
-A release is drafted in the Yariu repository, `a-r-m-i-n/yariu`. The tag is `v<version>`. Attach
-`yariu-<version>.apk`, its checksum `yariu-<version>.apk.sha256` and the Windows ZIP. Before the
-first release, set up the new repository and configure the signing secrets below.
+Android and Windows have independent versions and release drafts in `a-r-m-i-n/yariu`.
+Push only the tag for the app you want to release:
+
+| App | Tag | Files attached automatically |
+| --- | --- | --- |
+| Android | `android-v1.2.3` | `yariu-1.2.3.apk` and its SHA-256 checksum |
+| Windows | `windows-v.1.2.3` | `Yariu-Windows-x64-v1.2.3.zip` |
+
+The dot after `windows-v` is part of the tag. Plain `v1.2.3` tags no longer start a release.
 
 - **The Android identity.** Yariu uses `io.github.a_r_m_i_n.yariu` and its own release key
   (alias `yariu`). Android needs the same package ID and signing key across Yariu releases.
@@ -16,7 +22,7 @@ Neither belongs in the repository.
 
 ## CI: `.github/workflows/release.yml`
 
-Pushing a tag `v1.2.3`:
+Pushing a tag `android-v1.2.3`:
 
 1. checks the tag is a release version and the four `YARIU_*` secrets are set, and stops there
    with an error saying which are missing if not, before building anything;
@@ -26,10 +32,10 @@ Pushing a tag `v1.2.3`:
 4. decodes the keystore into the runner's temp folder, builds `assembleRelease` with it, then deletes it;
 5. runs [tools/verify-apk.sh](tools/verify-apk.sh): apksigner must verify the APK, and its one signing
    certificate must be the one docs/install.md publishes, or the run fails;
-6. creates a **draft** release `v1.2.3` with `yariu-1.2.3.apk` and `yariu-1.2.3.apk.sha256`.
-   Its notes are GitHub's generated notes, then the APK's SHA-256 and certificate. If a draft for
-   the tag already exists, for example one you wrote notes in, it keeps your notes and the files
-   are replaced. A release that is already published is never touched: the run fails instead.
+6. creates a **draft** release `android-v1.2.3` with `yariu-1.2.3.apk` and `yariu-1.2.3.apk.sha256`.
+   It includes the APK's SHA-256 and certificate, plus generated notes when a previous Android
+   release exists. If a draft for the tag already exists, it keeps your notes and replaces the
+   files. A release that is already published is never touched: the run fails instead.
 
 Nothing is published automatically. You read the draft, then press **Publish**.
 
@@ -49,7 +55,7 @@ gh secret set YARIU_KEY_PASSWORD --repo a-r-m-i-n/yariu
 printf yariu | gh secret set YARIU_KEY_ALIAS --repo a-r-m-i-n/yariu
 ```
 
-Then do a dry run: **Actions → Release → Run workflow** (or `gh workflow run release.yml -f
+Then do a dry run: **Actions → Android release → Run workflow** (or `gh workflow run release.yml -f
 version=0.0.1`). It builds, signs and checks the certificate, writes the APK's SHA-256 and
 certificate in the run's summary, and creates no release. Without the secrets the same run builds
 an unsigned `yariu-0.0.1-unsigned.apk` and says signing was skipped.
@@ -64,28 +70,31 @@ gh workflow run release.yml -f version=1.2.4
 gh run download "$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')" -n release
 ```
 
-### Cut a release
+### Cut an Android release
 
 ```bash
 git switch main && git pull
-git tag v1.2.3 && git push origin v1.2.3
+git tag android-v1.2.3 && git push origin android-v1.2.3
 gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
 ```
 
-Open the draft from the run summary and check the notes. To write the notes first, create the draft
-before pushing the tag: `gh release create v1.2.3 --draft --title "Yariu 1.2.3" --notes-file notes.md`.
+Open the draft from the run summary and edit the notes there. Keep the `Yariu Android` title
+prefix for Obtainium and publish with **Set as the latest release** checked.
 A failed run can be rerun from Actions; it replaces the draft's Android files.
 
-### Attach the Windows download
+## CI: `.github/workflows/windows.yml`
 
-Use the **Windows** workflow artifact from the same commit as the release tag, or build that commit
-with [`windows/build.ps1 -PublishOnly`](windows/build.ps1). ZIP the contents of `windows/build/publish/yariu-win-x64/`
-as `Yariu-Windows-x64-v<version>.zip` and attach it to the draft before publishing. Include the
-entire self-contained output, including `Yariu.exe` and `licenses/`. The build currently produces
-an unsigned Windows executable. To publish an Authenticode-signed build, sign `Yariu.exe` with the
-chosen publisher's Windows code-signing identity before packaging.
+```bash
+git tag windows-v.1.2.3 && git push origin windows-v.1.2.3
+```
 
-## Locally (fallback)
+The **Windows** workflow builds the tagged commit with `windows/build.ps1 -PublishOnly`,
+packages the self-contained x64 output (including `Yariu.exe` and `licenses/`), and attaches
+the ZIP to a Windows-only draft. The executable is unsigned. Review the draft, then publish
+it with **Set as the latest release** unchecked so GitHub's **Latest** still points at Android.
+Normal Windows workflow runs produce an Actions artifact only.
+
+## Android locally (fallback)
 
 Use this when Actions is down or the secrets aren't set. Set `ANDROID_HOME` and put JDK 21 on
 `PATH` for `apksigner`. Keep the keystore outside the repository. The build reads it only from
@@ -108,8 +117,8 @@ Name it, check the certificate, and publish it like CI does:
 cp app/build/outputs/apk/release/app-release.apk yariu-1.2.3.apk
 tools/verify-apk.sh yariu-1.2.3.apk             # fails unless signed with docs/install.md's certificate
 shasum -a 256 yariu-1.2.3.apk > yariu-1.2.3.apk.sha256
-git tag v1.2.3 && git push origin v1.2.3         # once CI is on, this tag push starts release.yml too
-gh release create v1.2.3 yariu-1.2.3.apk yariu-1.2.3.apk.sha256 --draft --title "Yariu 1.2.3" --generate-notes
+git tag android-v1.2.3 && git push origin android-v1.2.3
+gh release create android-v1.2.3 yariu-1.2.3.apk yariu-1.2.3.apk.sha256 --draft --verify-tag --latest --title "Yariu Android 1.2.3"
 ```
 
 Once Actions runs on the repository, the tag push also starts release.yml. It finds your draft and
