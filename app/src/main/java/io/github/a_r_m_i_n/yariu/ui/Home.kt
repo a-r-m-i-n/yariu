@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PrivacyTip
+import androidx.compose.material.icons.outlined.SpaceBar
 import androidx.compose.material.icons.outlined.Settings as SettingsIcon
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.Mic
@@ -397,6 +398,20 @@ private fun AppSettings(
             )
         }
         item("windows header") { SectionHeader(stringResource(R.string.section_sync_transcript), listItemMotion()) }
+        item("windows auto spacing") {
+            GroupRow(
+                row = switchRow(
+                    icon = Icons.Outlined.SpaceBar,
+                    title = stringResource(R.string.sync_auto_spacing),
+                    hint = stringResource(R.string.sync_auto_spacing_hint),
+                    checked = settings.windowsAutoSpacing,
+                    onChange = { enabled -> actions.update { it.copy(windowsAutoSpacing = enabled) } },
+                ),
+                index = 0,
+                count = 2,
+                modifier = listItemMotion(),
+            )
+        }
         item("windows undo") {
             GroupRow(
                 row = contentRow(null, stringResource(R.string.sync_undo_duration)) {
@@ -408,8 +423,8 @@ private fun AppSettings(
                         onChange = { seconds -> actions.update { it.copy(windowsUndoSeconds = seconds) } },
                     )
                 },
-                index = 0,
-                count = 1,
+                index = 1,
+                count = 2,
                 modifier = listItemMotion(),
             )
         }

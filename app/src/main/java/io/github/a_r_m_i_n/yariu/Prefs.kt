@@ -39,6 +39,7 @@ data class Settings(
     val syncTranscript: Boolean = false,
     val keepScreenOn: Boolean = false,
     val windowsUndoSeconds: Int = DEFAULT_WINDOWS_UNDO_SECONDS,
+    val windowsAutoSpacing: Boolean = true,
     val transcriptHistoryLimit: Int = DEFAULT_TRANSCRIPT_HISTORY_LIMIT,
     val windowsKeyFavorites: List<WindowsKeyFavorite> =
         listOf(WindowsKey.TAB, WindowsKey.ESCAPE, WindowsKey.BACKSPACE).map { WindowsKeyFavorite(WindowsSync.KeyStroke(it)) },
@@ -114,6 +115,7 @@ object Prefs {
             .putBoolean("syncTranscript", next.syncTranscript)
             .putBoolean("keepScreenOn", next.keepScreenOn)
             .putInt("windowsUndoSeconds", next.windowsUndoSeconds)
+            .putBoolean("windowsAutoSpacing", next.windowsAutoSpacing)
             .putInt("transcriptHistoryLimit", next.transcriptHistoryLimit)
             .putString("windowsKeyFavorites", next.windowsKeyFavorites.joinToString(",") { favorite ->
                 val display = if (favorite.showSymbols) "symbols" else "names"
@@ -173,6 +175,7 @@ object Prefs {
             syncTranscript = sp.getBoolean("syncTranscript", d.syncTranscript),
             keepScreenOn = sp.getBoolean("keepScreenOn", d.keepScreenOn),
             windowsUndoSeconds = sp.getInt("windowsUndoSeconds", d.windowsUndoSeconds).coerceIn(WINDOWS_UNDO_SECONDS),
+            windowsAutoSpacing = sp.getBoolean("windowsAutoSpacing", d.windowsAutoSpacing),
             transcriptHistoryLimit = sp.getInt("transcriptHistoryLimit", d.transcriptHistoryLimit).coerceIn(TRANSCRIPT_HISTORY_LIMIT),
             windowsKeyFavorites = favorites,
             showWindowsKeyFavorites = sp.getBoolean("showWindowsKeyFavorites", d.showWindowsKeyFavorites),

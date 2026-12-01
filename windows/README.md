@@ -37,6 +37,8 @@ Bluetooth does not require a shared network. The device running speech recogniti
 
 Yariu pastes the whole transcript as Unicode text, including line breaks and tabs, with Ctrl+V. Windows Terminal uses its default Ctrl+Shift+V binding instead and may ask you to confirm a multiline paste. The receiving editor decides how to handle pasted text. Windows blocks input into elevated apps from a normal process. Pasting does not press Enter; the **Enter** button on Android sends a separate key.
 
+**Automatic spacing** is on by default and can be turned off in the Android app under **Settings → Remote Input**. When the focused field exposes the text next to the cursor, Yariu adds spaces where needed so successive dictations do not run together. If text is selected or the field does not expose the context, Yariu pastes the original transcript.
+
 The transcript is temporarily on the Windows clipboard and is excluded from clipboard history and cloud sync. After about a second, Yariu restores supported contents (text, HTML, and common bitmap formats) unless another app has copied something since. Other formats, such as copied files or PDFs, are not restored. While a paste is pending, a second transcript may receive a clipboard-busy response so it cannot overwrite the first.
 
 Where offered, **Undo** sends the editor's Ctrl+Z command. Confirm only if the transcript landed and is still the most recent edit in the same field.

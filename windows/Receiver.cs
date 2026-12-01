@@ -15,7 +15,7 @@ namespace Yariu.Windows;
 
 internal enum InputMode { Transcript, Undo, Enter, ShiftEnter, CtrlEnter, ShiftCtrlEnter, Shortcut }
 
-internal record UndoOffer(Guid Id, Guid Sender, int Count, int Seconds);
+internal record UndoOffer(Guid Id, Guid Sender, int Seconds);
 
 internal static class Receiver
 {
@@ -26,7 +26,7 @@ internal static class Receiver
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     public static WebApplication Create(Pairing pairing, X509Certificate2 identity, int port,
-        Func<InputMode, string, UndoOffer?, Pairing.Phone, CancellationToken, Task<(int Status, bool UndoAvailable)>> insert)
+        Func<InputMode, string, bool, UndoOffer?, Pairing.Phone, CancellationToken, Task<(int Status, int? UndoCount)>> insert)
     {
         // Use only the explicit local endpoint, without web-host defaults such as
         // appsettings watchers or discovery of certificates in the Windows store.
@@ -77,7 +77,7 @@ internal static class Receiver
             var sender = pairing.Authorize(Bearer(request));
             if (sender is null) return Results.StatusCode(403);
             if (request.ContentLength != 0) return Results.BadRequest();
-            var result = await insert(InputMode.Undo, id.ToString(), null, sender, canceled);
+            var result = await insert(InputMode.Undo, id.ToString(), false, null, sender, canceled);
             return Results.StatusCode(result.Status);
         });
         app.MapPost("/v1/enter/{combination?}", async (HttpRequest request, string? combination, CancellationToken canceled) =>
@@ -94,7 +94,7 @@ internal static class Receiver
                 _ => null,
             };
             if (mode is null) return Results.NotFound();
-            var result = await insert(mode.Value, "", null, sender, canceled);
+            var result = await insert(mode.Value, "", false, null, sender, canceled);
             return Results.StatusCode(result.Status);
         });
         app.MapPost("/v1/keys/{shortcut}", async (HttpRequest request, string shortcut, CancellationToken canceled) =>
@@ -102,7 +102,7 @@ internal static class Receiver
             var sender = pairing.Authorize(Bearer(request));
             if (sender is null) return Results.StatusCode(403);
             if (request.ContentLength != 0) return Results.BadRequest();
-            var result = await insert(InputMode.Shortcut, shortcut, null, sender, canceled);
+            var result = await insert(InputMode.Shortcut, shortcut, false, null, sender, canceled);
             return Results.StatusCode(result.Status);
         });
         return app;
@@ -125,14 +125,15 @@ internal static class Receiver
             {
                 int seconds = int.TryParse(request.Query["undoSeconds"].ToString(), NumberStyles.None,
                     CultureInfo.InvariantCulture, out int requested) ? Math.Clamp(requested, 1, MaxUndoSeconds) : DefaultUndoSeconds;
-                undo = new UndoOffer(id, sender.Id, new StringInfo(text).LengthInTextElements, seconds);
+                undo = new UndoOffer(id, sender.Id, seconds);
             }
 
             // Recheck authorization on the UI thread, immediately before typing.
-            var result = await insert(InputMode.Transcript, text, undo, sender, canceled);
-            if (result.UndoAvailable && undo is not null)
+            bool autoSpacing = request.Query["autoSpacing"].ToString() == "1";
+            var result = await insert(InputMode.Transcript, text, autoSpacing, undo, sender, canceled);
+            if (result.UndoCount is int count && undo is not null)
             {
-                request.HttpContext.Response.Headers["Yariu-Undo-Count"] = undo.Count.ToString(CultureInfo.InvariantCulture);
+                request.HttpContext.Response.Headers["Yariu-Undo-Count"] = count.ToString(CultureInfo.InvariantCulture);
                 request.HttpContext.Response.Headers["Yariu-Undo-Seconds"] = undo.Seconds.ToString(CultureInfo.InvariantCulture);
             }
             return Results.StatusCode(result.Status);

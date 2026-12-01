@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -24,7 +25,7 @@ internal static class TextInput
     private const ushort UndoKey = 0x5A; // Z
     private const uint MenuOrMoveLoop = 0x001E;
     private static readonly int[] Modifiers = [0x10, 0x11, 0x12, 0x5B, 0x5C]; // Shift, Ctrl, Alt, Win
-    private sealed record PendingUndo(UndoOffer Offer, nint Foreground, nint Focus, long ExpiresAt);
+    private sealed record PendingUndo(UndoOffer Offer, int Count, nint Foreground, nint Focus, long ExpiresAt);
     private static PendingUndo? pendingUndo;
 
     private static readonly Dictionary<string, ushort> ShortcutModifiers = new(StringComparer.Ordinal)
@@ -79,7 +80,7 @@ internal static class TextInput
         };
 
     public static int Insert(InputMode mode, string value, UndoOffer? undo = null, TranscriptClipboard? clipboard = null,
-        Guid sender = default)
+        Guid sender = default, bool autoSpacing = false)
     {
         if (mode == InputMode.Undo) return Undo(Guid.Parse(value), sender);
         // Explicit key presses also target the desktop, task switcher, and menus.
@@ -113,6 +114,12 @@ internal static class TextInput
         string text = value.ReplaceLineEndings("\r\n");
         if (text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'))) return 422;
         if (!CanInput(foreground, focus)) return 409;
+        bool terminal = windowClass is "CASCADIA_HOSTING_WINDOW_CLASS";
+        if (autoSpacing && !terminal && windowClass is not "ConsoleWindowClass")
+        {
+            text = TranscriptSpacing.Apply(text, processId);
+            if (!CanInput(foreground, focus)) return 409;
+        }
         if (clipboard is null || !clipboard.TrySetTranscript(text)) return 503;
 
         if (!CanInput(foreground, focus))
@@ -126,19 +133,20 @@ internal static class TextInput
             return 503;
         }
 
-        bool terminal = windowClass == "CASCADIA_HOSTING_WINDOW_CLASS";
         int status = terminal ? SendShortcut(PasteKey, ControlKey, ShiftKey) : SendShortcut(PasteKey, ControlKey);
         if (status != 204) clipboard.Restore();
         if (status == 204 && !terminal && undo is not null)
         {
             long expiresAt = Environment.TickCount64 + undo.Seconds * 1000L;
-            Interlocked.Exchange(ref pendingUndo, new PendingUndo(undo, foreground, focus, expiresAt));
+            int count = new StringInfo(text).LengthInTextElements;
+            Interlocked.Exchange(ref pendingUndo, new PendingUndo(undo, count, foreground, focus, expiresAt));
         }
         return status;
     }
 
-    internal static bool OffersUndo(Guid id, Guid sender) =>
-        Volatile.Read(ref pendingUndo)?.Offer is { } offer && offer.Id == id && offer.Sender == sender;
+    internal static int? UndoCount(Guid id, Guid sender) =>
+        Volatile.Read(ref pendingUndo) is { } pending && pending.Offer.Id == id && pending.Offer.Sender == sender
+            ? pending.Count : null;
 
     private static int Undo(Guid id, Guid sender)
     {

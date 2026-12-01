@@ -315,7 +315,11 @@ object WindowsSync {
         val settings = Prefs.settings.value
         val id = if (!thenEnter && settings.syncTranscript) UUID.randomUUID() else null
         val undoSeconds = settings.windowsUndoSeconds
-        val endpoint = if (id == null) "transcript" else "transcript?undo=$id&undoSeconds=$undoSeconds"
+        val query = buildList {
+            if (id != null) add("undo=$id&undoSeconds=$undoSeconds")
+            if (settings.windowsAutoSpacing) add("autoSpacing=1")
+        }
+        val endpoint = if (query.isEmpty()) "transcript" else query.joinToString("&", prefix = "transcript?")
         val input = requestInput(pc, endpoint, bytes)
         input.error()?.let { return TranscriptDelivery(it) }
         if (thenEnter && (_targets.value.revision != revision ||
@@ -603,7 +607,8 @@ object WindowsSync {
                             val token = if (endpoint == "pair" && it.code == 200 && body != null && !body.request(44)) {
                                 body.readUtf8()
                             } else null
-                            val undoCount = it.header("Yariu-Undo-Count")?.toIntOrNull()?.takeIf { n -> n in 1..MAX_BYTES }
+                            // Windows may add one space on each side of the transcript.
+                            val undoCount = it.header("Yariu-Undo-Count")?.toIntOrNull()?.takeIf { n -> n in 1..(MAX_BYTES + 2) }
                             val undoSeconds = it.header("Yariu-Undo-Seconds")?.toIntOrNull()?.takeIf { n -> n in WINDOWS_UNDO_SECONDS }
                             Reply(it.code, token, undoCount = undoCount, undoSeconds = undoSeconds)
                         }
