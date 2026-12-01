@@ -28,7 +28,6 @@ data class S3Request(
     /** Other languages the speaker mixes in, sent as Gboard sends its other keyboard languages. */
     val extraLanguages: List<String> = emptyList(),
     /** Package of the app being typed into; Gboard omits the field when it has none. */
-    val triggerApp: String? = null,
     val maskOffensiveWords: Boolean = false,
 )
 
@@ -290,7 +289,6 @@ internal fun s3Header(r: S3Request, elapsedMs: Long): ByteArray {
     val aatb = Pb.str(2, Identity.CLIENT) + Pb.str(8, "Android") +
         Pb.str(9, android.os.Build.DISPLAY ?: "") + Pb.str(10, Identity.VERSION) +
         Pb.str(11, android.os.Build.MODEL ?: "") +
-        (r.triggerApp?.takeIf { it.isNotEmpty() }?.let { Pb.str(16, it) } ?: ByteArray(0)) +
         Pb.msg(22, Pb.bool(1, false)) + Pb.int(26, 1)
     // f7 is 2 when Gboard's "Block offensive words" is on. f40, f91.2 and aatf f20 follow
     // Gboard's server-tuned flags, whose live values aren't known; these are their defaults.

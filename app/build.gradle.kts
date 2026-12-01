@@ -50,14 +50,7 @@ android {
     }
 
     buildTypes {
-        // The Gboard → Yariu handoff (Handoff.kt) is available only in debug builds.
-        debug {
-            buildConfigField("boolean", "HANDOFF", "true")
-            resValue("bool", "handoff", "true")
-        }
         release {
-            buildConfigField("boolean", "HANDOFF", "false")
-            resValue("bool", "handoff", "false")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Only with the release key's environment (release.yml's); without it packageRelease
@@ -69,7 +62,6 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-        resValues = true
     }
 
     compileOptions {
@@ -104,8 +96,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
-    implementation("androidx.lifecycle:lifecycle-service:2.11.0")
-    implementation("androidx.savedstate:savedstate-ktx:1.3.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 

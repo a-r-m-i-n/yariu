@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -26,7 +27,6 @@ import io.github.a_r_m_i_n.yariu.BuildConfig
 import io.github.a_r_m_i_n.yariu.Dictation
 import io.github.a_r_m_i_n.yariu.Haptic
 import io.github.a_r_m_i_n.yariu.Haptics
-import io.github.a_r_m_i_n.yariu.InsertionService
 import io.github.a_r_m_i_n.yariu.KeyboardLanguages
 import io.github.a_r_m_i_n.yariu.Prefs
 import io.github.a_r_m_i_n.yariu.Report
@@ -38,56 +38,56 @@ fun YariuApp() {
     val context = LocalContext.current
     val settings by Prefs.settings.collectAsStateWithLifecycle()
     val test by TestAudio.state.collectAsStateWithLifecycle()
-    val connected by InsertionService.connected.collectAsStateWithLifecycle()
     val dictation by Dictation.state.collectAsStateWithLifecycle()
     val transcript by Dictation.transcript.collectAsStateWithLifecycle()
     val transcriptHistory by Prefs.transcriptHistory.collectAsStateWithLifecycle()
     val targets by WindowsSync.targets.collectAsStateWithLifecycle()
     val syncError by Dictation.syncError.collectAsStateWithLifecycle()
     val manualWindowsInputSending by Dictation.manualWindowsInputSending.collectAsStateWithLifecycle()
-    var access by remember { mutableStateOf(Permissions.read(context)) }
+    fun microphoneGranted() =
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    var hasMicrophone by remember { mutableStateOf(microphoneGranted()) }
     // The keyboard's languages may have changed while the app was away.
     var keyboard by remember { mutableStateOf(KeyboardLanguages.read(context)) }
     LifecycleResumeEffect(Unit) {
-        access = Permissions.read(context)
+        hasMicrophone = microphoneGranted()
         keyboard = KeyboardLanguages.read(context)
         onPauseOrDispose {}
     }
-    // Android binds the service a moment after the user turns it on, and may stop it any time.
-    LaunchedEffect(connected) { access = Permissions.read(context, connected) }
-
     val open = { intent: Intent -> context.startActivity(intent) }
-    var micAsked by rememberSaveable { mutableStateOf(false) }
+    var micBlocked by rememberSaveable { mutableStateOf(false) }
     // Survives rotation and the trip to the browser.
     var report by rememberSaveable(stateSaver = DraftSaver) { mutableStateOf<Report.Draft?>(null) }
-    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { access = Permissions.read(context) }
-    val actions = AccessActions(
-        requestMicrophone = {
-            // After a second refusal Android stops showing the prompt; only App info can grant it.
-            val blocked = micAsked && (context as? Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) == false
-            if (blocked) open(Permissions.appInfo(context)) else askMic.launch(Manifest.permission.RECORD_AUDIO)
-            micAsked = true
-        },
-        openAccessibility = { open(Permissions.accessibilitySettings()) },
-        openAppInfo = { open(Permissions.appInfo(context)) },
-        openBattery = { open(Permissions.batterySettings(context)) },
-    )
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasMicrophone = granted
+        micBlocked = !granted &&
+            (context as? Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) == false
+    }
+    fun requestMicrophone() {
+        if (micBlocked) {
+            open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+        } else {
+            askMic.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     fun canUseDictation(): Boolean {
         val state = Dictation.state.value
         if (state == Dictation.State.Finishing) return false
         if (state == Dictation.State.Listening || (state as? Dictation.State.Error)?.canRetry == true) return true
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true
-        actions.requestMicrophone()
+        if (microphoneGranted()) return true
+        requestMicrophone()
         return false
     }
 
     // A report restored after the process was stopped asks Google again: the test's result
     // doesn't outlive the process the way the draft does.
     if (report != null) LaunchedEffect(Unit) { if (TestAudio.state.value == TestAudio.State.Idle) TestAudio.send(context) }
-    if (!settings.onboarded) {
-        Onboarding(access, actions, dictation, onDone = { Prefs.update { it.copy(onboarded = true, bubbleOn = true) } })
+    if (!settings.onboarded && !hasMicrophone) {
+        Onboarding(::requestMicrophone)
     } else {
+        if (!settings.onboarded) LaunchedEffect(Unit) { Prefs.update { it.copy(onboarded = true) } }
         val view = LocalView.current
         if (settings.keepScreenOn) {
             DisposableEffect(view) {
@@ -96,12 +96,9 @@ fun YariuApp() {
             }
         }
         LaunchedEffect(view) {
-            fun isListeningInApp(state: Dictation.State) =
-                state == Dictation.State.Listening && Dictation.inApp.value
-
-            var wasListening = isListeningInApp(Dictation.state.value)
+            var wasListening = Dictation.state.value == Dictation.State.Listening
             Dictation.state.collect { state ->
-                val listening = isListeningInApp(state)
+                val listening = state == Dictation.State.Listening
                 if (listening != wasListening) {
                     Haptics.play(view, if (listening) Haptic.START else Haptic.STOP)
                 }
@@ -110,9 +107,7 @@ fun YariuApp() {
         }
         Home(
             settings = settings,
-            access = access,
             actions = HomeActions(
-                access = actions,
                 update = Prefs::update,
                 openUrl = { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) },
                 reportProblem = {
@@ -128,10 +123,10 @@ fun YariuApp() {
                     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("report", body))
                 },
                 closeReport = { report = null },
-                toggleDictation = { if (canUseDictation()) Dictation.toggle(context, inApp = true) },
+                toggleDictation = { if (canUseDictation()) Dictation.toggle(context) },
                 holdDictation = { if (canUseDictation()) Dictation.holdInApp(context) else null },
                 discardDictation = {
-                    if (Dictation.state.value == Dictation.State.Listening) Dictation.cancel()
+                    Dictation.cancel()
                 },
                 copyTranscript = { Dictation.copy(context, it) },
                 toggleSync = { on ->

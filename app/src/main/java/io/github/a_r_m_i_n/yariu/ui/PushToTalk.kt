@@ -261,9 +261,10 @@ internal fun PushToTalk(
 ) {
     val listening = dictation == Dictation.State.Listening
     val finishing = dictation == Dictation.State.Finishing
+    val canRetry = (dictation as? Dictation.State.Error)?.canRetry == true
     val action = when {
         listening -> R.string.mic_stop
-        dictation is Dictation.State.Error && dictation.canRetry -> R.string.overlay_retry
+        canRetry -> R.string.dictation_retry
         else -> R.string.push_to_talk
     }
     val status = when (dictation) {
@@ -273,7 +274,7 @@ internal fun PushToTalk(
             else dictation.deliveryError?.message(LocalContext.current) ?: stringResource(dictation.kind.message())
         else -> null
     }
-    val actionLabels = listOf(R.string.push_to_talk, R.string.mic_stop, R.string.overlay_retry)
+    val actionLabels = listOf(R.string.push_to_talk, R.string.mic_stop, R.string.dictation_retry)
     val actionText = stringResource(action)
     val toggle by rememberUpdatedState(onToggle)
     val hold by rememberUpdatedState(onHold)
@@ -313,7 +314,7 @@ internal fun PushToTalk(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.weight(1f).padding(start = sidePadding, top = controlsTop), contentAlignment = Alignment.Center) {
-                if (listening) {
+                if (listening || canRetry) {
                     FilledTonalIconButton(
                         onClick = onDiscard,
                         modifier = sideButtonSize,
@@ -324,7 +325,7 @@ internal fun PushToTalk(
                     ) {
                         Icon(
                             Icons.Filled.Delete,
-                            contentDescription = stringResource(R.string.mic_cancel),
+                            contentDescription = stringResource(if (canRetry) R.string.dictation_discard_audio else R.string.mic_cancel),
                             modifier = Modifier.size(32.dp),
                         )
                     }

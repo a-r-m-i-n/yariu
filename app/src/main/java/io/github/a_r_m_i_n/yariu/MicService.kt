@@ -19,17 +19,7 @@ import kotlinx.coroutines.launch
  * Finishing. It keeps the process and its microphone access alive when the user leaves the
  * app mid-dictation, and shows the recording notification with Stop and Cancel.
  *
- * Starting it from the background is the hard part. A microphone foreground service needs
- * the while-in-use RECORD_AUDIO permission at creation; from Android 14 creating one while
- * the app is in the background throws SecurityException
- * (https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start#wiu-restrictions).
- * Every start holds that permission:
- * - Bubble: hosted by [InsertionService] as an accessibility overlay. The system binds
- *   accessibility services with BIND_INCLUDE_CAPABILITIES and
- *   BIND_ALLOW_BACKGROUND_ACTIVITY_STARTS (AOSP AccessibilityServiceConnection.bindLocked),
- *   so our process inherits system_server's microphone capability and may start foreground
- *   services from the background ("your app can start an activity from the background").
- * - In-app buttons: the activity is visible.
+ * The service starts from the visible activity, while RECORD_AUDIO is usable.
  */
 class MicService : Service() {
 

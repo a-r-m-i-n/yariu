@@ -1,14 +1,7 @@
 package io.github.a_r_m_i_n.yariu.ui
 
 import android.widget.Toast
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.AnimatedContent
-import io.github.a_r_m_i_n.yariu.ui.theme.Motion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.History
@@ -36,13 +28,8 @@ import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Settings as SettingsIcon
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,7 +39,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -76,7 +62,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.annotation.StringRes
-import io.github.a_r_m_i_n.yariu.BubbleShow
 import io.github.a_r_m_i_n.yariu.Dictation
 import io.github.a_r_m_i_n.yariu.R
 import io.github.a_r_m_i_n.yariu.Report
@@ -87,7 +72,6 @@ import io.github.a_r_m_i_n.yariu.WindowsSync
 import io.github.a_r_m_i_n.yariu.recording
 
 class HomeActions(
-    val access: AccessActions,
     val update: ((Settings) -> Settings) -> Unit,
     val openUrl: (String) -> Unit,
     val reportProblem: () -> Unit,
@@ -105,22 +89,24 @@ class HomeActions(
     val selectTranscript: (String) -> Boolean = { false },
 ) {
     companion object {
-        val None = HomeActions(AccessActions.None, {}, {}, {})
+        val None = HomeActions({}, {}, {})
     }
 }
 
 internal const val SOURCE = "https://github.com/a-r-m-i-n/yariu"
 
 /** Home and the pages under it, each opened from the one before it in the stack. */
-enum class Page { HOME, BUBBLE_SETTINGS, ADVANCED, LANGUAGES, LOOK, ABOUT, LICENCES, LICENCE, REPORT, SYNC, TRACKPAD, HISTORY }
+enum class Page { HOME, SETTINGS, ADVANCED, LANGUAGES, ABOUT, LICENCES, LICENCE, REPORT, SYNC, TRACKPAD, HISTORY }
 
 private val PagesSaver = listSaver<List<Page>, String>(
     save = { it.map(Page::name) },
     restore = { names ->
-        val pages = names.map(Page::valueOf)
+        val pages = names.mapNotNull { name ->
+            if (name == "BUBBLE_SETTINGS") Page.SETTINGS else Page.entries.find { it.name == name }
+        }.ifEmpty { listOf(Page.HOME) }
         // Older builds opened the settings pages directly from Home.
-        if (pages.size > 1 && pages[1] !in listOf(Page.BUBBLE_SETTINGS, Page.SYNC, Page.TRACKPAD, Page.HISTORY)) {
-            listOf(Page.HOME, Page.BUBBLE_SETTINGS) + pages.drop(1)
+        if (pages.size > 1 && pages[1] !in listOf(Page.SETTINGS, Page.SYNC, Page.TRACKPAD, Page.HISTORY)) {
+            listOf(Page.HOME, Page.SETTINGS) + pages.drop(1)
         } else {
             pages
         }
@@ -136,7 +122,6 @@ private val PagesSaver = listSaver<List<Page>, String>(
 @Composable
 fun Home(
     settings: Settings,
-    access: Access,
     actions: HomeActions,
     version: String,
     keyboard: List<String> = emptyList(),
@@ -199,7 +184,7 @@ fun Home(
                                 contentDescription = stringResource(R.string.keep_screen_on),
                             )
                         }
-                        IconButton(onClick = { open(Page.BUBBLE_SETTINGS) }) {
+                        IconButton(onClick = { open(Page.SETTINGS) }) {
                             Icon(
                                 Icons.Outlined.SettingsIcon,
                                 contentDescription = stringResource(R.string.settings),
@@ -285,7 +270,7 @@ fun Home(
                 onSelect = { id -> if (stack.last() == p && actions.selectTranscript(id)) back() },
                 onBack = close(p),
             )
-            Page.BUBBLE_SETTINGS -> AppSettings(settings, access, actions, version, open, setKeepScreenOn, onBack = close(p))
+            Page.SETTINGS -> AppSettings(settings, actions, version, open, setKeepScreenOn, onBack = close(p))
             Page.SYNC -> SyncSettings(onBack = close(p))
             Page.TRACKPAD -> WindowsTrackpad(
                 active = stack.last() == p && settings.syncTranscript,
@@ -297,7 +282,6 @@ fun Home(
                 onDone = { tags -> set { it.copy(languages = tags, languagesFromKeyboard = false) }; close(p)() },
                 onDismiss = close(p),
             )
-            Page.LOOK -> BubbleLook(settings, set, onBack = close(p))
             Page.ABOUT -> About(version, actions, onLicences = { open(Page.LICENCES) }, onBack = close(p))
             Page.LICENCES -> Licences(onOpen = { licence = it; open(Page.LICENCE) }, onBack = close(p))
             Page.LICENCE -> LicenceText(licence, onBack = close(p))
@@ -308,10 +292,7 @@ fun Home(
     }
 }
 
-/**
- * The label opens the settings independently of the switch. Setup is reachable even when the
- * switch is disabled because the app lacks access.
- */
+/** The label opens the settings independently of the switch. */
 @Composable
 private fun MainSwitch(
     @StringRes label: Int,
@@ -360,7 +341,6 @@ private fun MainSwitch(
 @Composable
 private fun AppSettings(
     settings: Settings,
-    access: Access,
     actions: HomeActions,
     version: String,
     open: (Page) -> Unit,
@@ -404,39 +384,6 @@ private fun AppSettings(
                 count = 1,
                 modifier = listItemMotion().padding(top = 8.dp),
             )
-        }
-        if (!access.ready) item("setup") { Box(listItemMotion()) { Setup(access, actions.access) } }
-        item("bubble header") { SectionHeader(stringResource(R.string.section_bubble), listItemMotion()) }
-        item("bubble") {
-            Group(listOf(
-                switchRow(
-                    icon = Icons.Outlined.ChatBubbleOutline,
-                    title = stringResource(R.string.use_yariu),
-                    hint = null,
-                    checked = settings.bubbleOn,
-                    enabled = access.ready,
-                ) { on -> actions.update { it.copy(bubbleOn = on) } },
-                contentRow(null, stringResource(R.string.bubble_when)) {
-                    Choices(listOf(BubbleShow.ALWAYS to R.string.bubble_when_always, BubbleShow.TYPING to R.string.bubble_when_typing),
-                        settings.bubbleShow) { show -> actions.update { it.copy(bubbleShow = show) } }
-                    AnimatedContent(
-                        settings.bubbleShow,
-                        transitionSpec = {
-                            fadeIn(Motion.effects()) togetherWith fadeOut(Motion.fastEffects()) using
-                                SizeTransform(clip = false) { _, _ -> Motion.spatial() }
-                        },
-                        label = "snooze",
-                    ) { show ->
-                        Text(
-                            stringResource(if (show == BubbleShow.ALWAYS) R.string.snooze_always else R.string.snooze_typing),
-                            Modifier.padding(top = 12.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                lookRow(settings) { open(Page.LOOK) },
-            ))
         }
         item("windows header") { SectionHeader(stringResource(R.string.section_sync_transcript), listItemMotion()) }
         item("windows undo") {
@@ -482,58 +429,6 @@ private fun AppSettings(
             },
             onDismiss = { showHistoryLimit = false },
         )
-    }
-}
-
-/**
- * What stands between the user and a dictation. A stopped service gets one way back, with the
- * battery exemption second, since a battery saver is the usual reason Android stops it.
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun Setup(access: Access, actions: AccessActions) {
-    val colors = MaterialTheme.colorScheme
-    Card(
-        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerHigh),
-        shape = segmentShape(0, 1),
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-    ) {
-        Column(Modifier.padding(24.dp)) {
-            if (access.microphone && access.insertion && access.stopped) {
-                Text(stringResource(R.string.status_stopped), style = MaterialTheme.typography.titleLarge)
-                Text(
-                    stringResource(R.string.status_stopped_hint),
-                    Modifier.padding(top = 4.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                )
-                Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    if (!access.battery) TextButton(onClick = actions.openBattery) { Text(stringResource(R.string.status_battery)) }
-                    Button(onClick = actions.openAccessibility, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.open_settings)) }
-                }
-                return@Column
-            }
-            Text(stringResource(R.string.status_setup), style = MaterialTheme.typography.titleLarge)
-            if (!access.microphone) Missing(null, null, R.string.onb_allow_mic, actions.requestMicrophone)
-            if (!access.insertion) {
-                Missing(R.string.onb_insert_title, if (access.restricted) R.string.status_restricted else R.string.status_insert_hint,
-                    R.string.open_settings, actions.openAccessibility)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun Missing(label: Int?, detail: Int?, action: Int, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
-        if (label != null) Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
-        if (detail != null) {
-            Text(stringResource(detail), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        FilledTonalButton(onClick = onClick, shapes = ButtonDefaults.shapes(), modifier = Modifier.padding(top = 8.dp)) {
-            Text(stringResource(action))
-        }
     }
 }
 

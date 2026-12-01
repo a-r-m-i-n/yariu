@@ -9,7 +9,7 @@ class App : Application() {
         WindowsSync.init(this)
         Dictation.restoreTranscript()
         S3.watchNetwork(this)
-        // A dictation this process's predecessor didn't deliver waits on the bubble.
+        // An unfinished dictation from the previous process can be retried from Home.
         Dictation.recover(this)
     }
 }
