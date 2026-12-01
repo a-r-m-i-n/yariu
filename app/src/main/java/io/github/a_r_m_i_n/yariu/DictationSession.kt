@@ -9,15 +9,16 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * One dictation: AudioRecord (16 kHz mono PCM16) -> [AudioEncoder] -> [Recognizer], one encoder
- * and one server session per segment. The server ends a session at 300 s, so a long dictation is
+ * One server dictation uses an [AudioEncoder] and a [Recognizer] per segment.
+ * The server ends a session at 300 s, so a long dictation is
  * a chain of segments: near the cap the next one opens and the audio goes on there with no gap,
  * and the segments' texts are joined.
  *
  * Each segment's Ogg bytes are written to [dir] as they are made. A segment whose server session
  * fails is sent again from its file, once by itself when its audio ends and then on [retry], so
  * no failure loses the words. [discard] deletes the files once the text is delivered. Files a
- * stopped process left behind come back with [recover].
+ * stopped process left behind come back with [recover]. Local dictations record PCM instead and
+ * hand off closed segments to the Android recognizer one at a time.
  *
  * [onResult] runs on a network or recording thread, again after each [retry].
  */
@@ -35,6 +36,7 @@ class DictationSession(
     private val limits: Limits = Limits(),
     /** Opened on the recording thread; the debug build's test hook plays a clip instead. */
     private val newMic: () -> PcmSource = { Microphone() },
+    private val localSpeech: LocalSpeech? = null,
 ) {
     /**
      * Segments switch at the first quiet buffer after [switchFromMs], and by [switchByMs] at the
@@ -44,21 +46,26 @@ class DictationSession(
     data class Limits(val switchFromMs: Long = 265_000, val switchByMs: Long = 280_000)
 
     /**
-     * Only the recording thread touches [encoder], and never under [lock]: codec calls wait. A
-     * segment recovered from its file has neither encoder nor [out].
+     * Only the recording thread touches the encoder, and never under [lock]: codec calls wait.
+     * Local segments don't use an encoder; recovered segments also have no open output file.
      */
-    private inner class Segment(val index: Int, val startMs: Long, val encoder: AudioEncoder?) {
-        val file = File(dir, "$index.ogg")
-        val out = encoder?.let { FileOutputStream(file) }
+    private inner class Segment(
+        val index: Int,
+        val startMs: Long,
+        val encoder: AudioEncoder?,
+        var recording: Boolean,
+    ) {
+        val file = File(dir, "$index.${if (localSpeech == null) "ogg" else "pcm"}")
+        val out = if (recording) FileOutputStream(file) else null
         /** Null once its live session has failed: the audio then only goes to [file]. */
         var recognizer: Recognizer? = null
         var attempt = 0
-        var recording = encoder != null
         var result: Result<String>? = null
     }
 
     private val lock = Any()
     private val segments = ArrayList<Segment>()
+    private var localJob: LocalSpeech.Transcription? = null
     private var thread: Thread? = null
     @Volatile private var stopping = false
     /** Under [lock]. A [retry] goes back from REPORTED to SENDING; [cancelled] can come at any point. */
@@ -76,6 +83,7 @@ class DictationSession(
     private val voice = VoiceLevel()
 
     val isActive get() = thread?.isAlive == true && !stopping
+    internal val usesRambler get() = localSpeech == null
 
     fun start() {
         if (thread != null) return
@@ -140,6 +148,8 @@ class DictationSession(
         synchronized(lock) {
             cancelled = true
             segments.forEach { it.recognizer?.cancel() }
+            localJob?.cancel()
+            localJob = null
         }
         discard()
     }
@@ -154,7 +164,7 @@ class DictationSession(
         // All cleared before any is sent: a quick answer mustn't find the others still failed.
         val failed = segments.filter { it.result?.isFailure == true }
         failed.forEach { it.result = null }
-        failed.forEach(::resend)
+        if (localSpeech == null) failed.forEach(::resend) else transcribeNext(localSpeech)
         true
     }
 
@@ -167,13 +177,13 @@ class DictationSession(
     // ---- driven by the recording thread; internal for tests ----
 
     internal fun begin(nowMs: Long) {
-        val encoder = newEncoder()
+        val encoder = if (localSpeech == null) newEncoder() else null
         synchronized(lock) {
             if (cancelled) return@synchronized null
             dir.mkdirs()
             lastVoiceMs = nowMs
             open(nowMs, encoder)
-        } ?: release(encoder)
+        } ?: encoder?.let(::release)
     }
 
     /** Takes 32 ms of PCM for the wave's level. */
@@ -196,13 +206,13 @@ class DictationSession(
         var into = seg
         if (switch) {
             // The next session opens before this one ends, so no audio falls between them.
-            val encoder = newEncoder()
+            val encoder = if (localSpeech == null) newEncoder() else null
             into = synchronized(lock) { if (cancelled) null else open(nowMs, encoder) }
-                ?: run { release(encoder); return false }
+                ?: run { encoder?.let(::release); return false }
             close(seg)
         }
-        val ogg = into.encoder!!.encode(pcm)
-        synchronized(lock) { if (!cancelled) write(into, ogg) }
+        val bytes = into.encoder?.encode(pcm) ?: pcm
+        synchronized(lock) { if (!cancelled) write(into, bytes) }
         return more
     }
 
@@ -220,10 +230,10 @@ class DictationSession(
 
     // ---- segments ----
 
-    private fun open(nowMs: Long, encoder: AudioEncoder): Segment {
-        val seg = Segment(segments.size, nowMs, encoder)
+    private fun open(nowMs: Long, encoder: AudioEncoder?): Segment {
+        val seg = Segment(segments.size, nowMs, encoder, recording = true)
         segments.add(seg)
-        seg.recognizer = connect(seg)
+        if (localSpeech == null) seg.recognizer = connect(seg)
         return seg
     }
 
@@ -232,24 +242,43 @@ class DictationSession(
         return newRecognizer { r -> done(seg, attempt, r) }.also { it.start() }
     }
 
-    private fun write(seg: Segment, ogg: ByteArray) {
-        if (ogg.isEmpty()) return
-        seg.out!!.write(ogg)
-        seg.recognizer?.feed(ogg)
+    private fun write(seg: Segment, bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        seg.out!!.write(bytes)
+        seg.recognizer?.feed(bytes)
     }
 
     /** Ends a segment's audio; a segment whose live session failed is sent again whole. */
     private fun close(seg: Segment) {
         // A codec that broke loses only its last few frames; the rest is already written.
-        val tail = runCatching { seg.encoder!!.flush() }.getOrElse { ByteArray(0) }
+        val tail = runCatching { seg.encoder?.flush() }.getOrNull()
         Latency.mark("encoder flushed")
         synchronized(lock) {
             if (cancelled) return
-            runCatching { write(seg, tail) }
+            if (tail != null) runCatching { write(seg, tail) }
             runCatching { seg.out?.close() }
             seg.recording = false
-            val live = seg.recognizer
-            if (live != null) live.finish() else resend(seg)
+            if (localSpeech != null) {
+                transcribeNext(localSpeech)
+            } else {
+                val live = seg.recognizer
+                if (live != null) live.finish() else resend(seg)
+            }
+        }
+    }
+
+    /** Under [lock]; Android's service may only accept one recognition at a time. */
+    private fun transcribeNext(speech: LocalSpeech) {
+        if (localJob != null) return
+        val seg = segments.firstOrNull { !it.recording && it.result == null } ?: return
+        localJob = speech.transcribe(seg.file) { result ->
+            synchronized(lock) {
+                if (cancelled) return@synchronized
+                localJob = null
+                seg.result = result
+                transcribeNext(speech)
+                reportIfDone()
+            }
         }
     }
 
@@ -264,7 +293,7 @@ class DictationSession(
         r.finish()
     }
 
-    private fun done(seg: Segment, attempt: Int, r: Result<String>) = synchronized(lock) {
+    private fun done(seg: Segment, attempt: Int, r: Result<String>): Unit = synchronized(lock) {
         if (cancelled || attempt != seg.attempt) return
         if (r.isFailure && seg.recording) {
             // The rest of this segment's audio goes to its file only, and is sent when it ends.
@@ -285,10 +314,10 @@ class DictationSession(
     }
 
     /** Takes [files] as segments whose sending failed, ready for [retry]. */
-    private fun restore(files: List<Pair<Int, File>>) = synchronized(lock) {
+    private fun restore(indices: List<Int>) = synchronized(lock) {
         phase = Phase.REPORTED
-        for ((index, _) in files) {
-            segments.add(Segment(index, 0, encoder = null).apply { result = Result.failure(Unsent()) })
+        for (index in indices) {
+            segments.add(Segment(index, 0, encoder = null, recording = false).apply { result = Result.failure(Unsent()) })
         }
     }
 
@@ -303,12 +332,15 @@ class DictationSession(
             dir: File,
             newRecognizer: (onDone: (Result<String>) -> Unit) -> Recognizer,
             onResult: (Result<String>) -> Unit,
+            localSpeech: LocalSpeech? = null,
         ): DictationSession? {
-            val files = dir.listFiles().orEmpty()
-                .mapNotNull { f -> f.name.removeSuffix(".ogg").toIntOrNull()?.takeIf { f.name.endsWith(".ogg") && f.length() > 0 }?.let { it to f } }
-                .sortedBy { it.first }
-            if (files.isEmpty()) return null
-            return DictationSession(dir, newRecognizer, onResult).apply { restore(files) }
+            val files = dir.listFiles().orEmpty().filter { it.isFile && it.length() > 0 }
+            val offline = files.any { it.extension == "pcm" && it.nameWithoutExtension.toIntOrNull() != null }
+            val extension = if (offline) "pcm" else "ogg"
+            val indices = files.filter { it.extension == extension }.mapNotNull { it.nameWithoutExtension.toIntOrNull() }.sorted()
+            if (indices.isEmpty() || (offline && localSpeech == null)) return null
+            return DictationSession(dir, newRecognizer, onResult, localSpeech = localSpeech.takeIf { offline })
+                .apply { restore(indices) }
         }
         /** Level under which a buffer counts as silence: -50 dBFS, under speech at arm's length. */
         private const val QUIET = 0.25f

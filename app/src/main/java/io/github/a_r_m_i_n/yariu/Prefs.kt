@@ -17,6 +17,10 @@ enum class Output {
     WINDOWS,
 }
 
+enum class RecognitionMode {
+    AUTOMATIC, RAMBLER, OFFLINE,
+}
+
 internal const val DEFAULT_WINDOWS_UNDO_SECONDS = 8
 internal val WINDOWS_UNDO_SECONDS = 1..30
 internal const val DEFAULT_TRANSCRIPT_HISTORY_LIMIT = 20
@@ -40,6 +44,7 @@ data class Settings(
         listOf(WindowsKey.TAB, WindowsKey.ESCAPE, WindowsKey.BACKSPACE).map { WindowsKeyFavorite(WindowsSync.KeyStroke(it)) },
     val showWindowsKeyFavorites: Boolean = true,
     val windowsKeyboardInFront: Boolean = false,
+    val recognitionMode: RecognitionMode = RecognitionMode.AUTOMATIC,
 )
 
 /** App settings in SharedPreferences, mirrored in a StateFlow every screen and service reads. */
@@ -105,6 +110,7 @@ object Prefs {
             .putBoolean("onboarded", next.onboarded)
             .putString("languages", next.languages.joinToString(","))
             .putBoolean("languagesFromKeyboard", next.languagesFromKeyboard)
+            .putString("recognitionMode", next.recognitionMode.name)
             .putBoolean("syncTranscript", next.syncTranscript)
             .putBoolean("keepScreenOn", next.keepScreenOn)
             .putInt("windowsUndoSeconds", next.windowsUndoSeconds)
@@ -141,6 +147,7 @@ object Prefs {
     private fun read(): Settings {
         val d = Settings()
         val language = sp.getString("language", null) ?: d.language
+        val recognitionMode = sp.getString("recognitionMode", null)
         // Older favorites only stored the stroke and shared one display preference.
         val legacySymbols = sp.getBoolean("showFavoriteKeySymbols", false)
         val favorites = sp.getString("windowsKeyFavorites", null)?.split(',')?.mapNotNull { entry ->
@@ -162,6 +169,7 @@ object Prefs {
             languages = sp.getString("languages", null)?.split(',')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
                 ?: listOf(language),
             languagesFromKeyboard = sp.getBoolean("languagesFromKeyboard", d.languagesFromKeyboard),
+            recognitionMode = RecognitionMode.entries.find { it.name == recognitionMode } ?: d.recognitionMode,
             syncTranscript = sp.getBoolean("syncTranscript", d.syncTranscript),
             keepScreenOn = sp.getBoolean("keepScreenOn", d.keepScreenOn),
             windowsUndoSeconds = sp.getInt("windowsUndoSeconds", d.windowsUndoSeconds).coerceIn(WINDOWS_UNDO_SECONDS),

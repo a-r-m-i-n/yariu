@@ -27,7 +27,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Settings as SettingsIcon
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
-import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconToggleButton
@@ -96,13 +96,17 @@ class HomeActions(
 internal const val SOURCE = "https://github.com/a-r-m-i-n/yariu"
 
 /** Home and the pages under it, each opened from the one before it in the stack. */
-enum class Page { HOME, SETTINGS, ADVANCED, LANGUAGES, ABOUT, LICENCES, LICENCE, REPORT, SYNC, TRACKPAD, HISTORY }
+enum class Page { HOME, SETTINGS, LANGUAGES, RECOGNITION, ABOUT, LICENCES, LICENCE, REPORT, SYNC, TRACKPAD, HISTORY }
 
 private val PagesSaver = listSaver<List<Page>, String>(
     save = { it.map(Page::name) },
     restore = { names ->
         val pages = names.mapNotNull { name ->
-            if (name == "BUBBLE_SETTINGS") Page.SETTINGS else Page.entries.find { it.name == name }
+            when (name) {
+                "BUBBLE_SETTINGS" -> Page.SETTINGS
+                "ADVANCED" -> Page.RECOGNITION
+                else -> Page.entries.find { it.name == name }
+            }
         }.ifEmpty { listOf(Page.HOME) }
         // Older builds opened the settings pages directly from Home.
         if (pages.size > 1 && pages[1] !in listOf(Page.SETTINGS, Page.SYNC, Page.TRACKPAD, Page.HISTORY)) {
@@ -276,7 +280,9 @@ fun Home(
                 active = stack.last() == p && settings.syncTranscript,
                 onBack = close(p),
             )
-            Page.ADVANCED -> LanguageSettings(settings, keyboard, actions, onLanguages = { open(Page.LANGUAGES) }, onBack = close(p))
+            Page.RECOGNITION -> RecognitionSettings(
+                settings, keyboard, actions, onLanguages = { open(Page.LANGUAGES) }, onBack = close(p),
+            )
             Page.LANGUAGES -> LanguagesScreen(
                 current = settings.languages,
                 onDone = { tags -> set { it.copy(languages = tags, languagesFromKeyboard = false) }; close(p)() },
@@ -349,26 +355,16 @@ private fun AppSettings(
 ) {
     var showHistoryLimit by rememberSaveable { mutableStateOf(false) }
     SubScreen(stringResource(R.string.settings), onBack) {
-        item("languages") {
+        item("recognition") {
             GroupRow(
-                row = linkRow(Icons.Outlined.Language, stringResource(R.string.languages), null) { open(Page.ADVANCED) },
+                row = linkRow(
+                    Icons.Outlined.Mic,
+                    stringResource(R.string.recognition_settings),
+                    stringResource(settings.recognitionMode.label()),
+                ) { open(Page.RECOGNITION) },
                 index = 0,
                 count = 1,
                 modifier = listItemMotion(),
-            )
-        }
-        item("keep screen on") {
-            GroupRow(
-                row = switchRow(
-                    icon = Icons.Outlined.StayCurrentPortrait,
-                    title = stringResource(R.string.keep_screen_on),
-                    hint = stringResource(R.string.keep_screen_on_hint),
-                    checked = settings.keepScreenOn,
-                    onChange = onKeepScreenOnChange,
-                ),
-                index = 0,
-                count = 1,
-                modifier = listItemMotion().padding(top = 8.dp),
             )
         }
         item("transcript history") {
@@ -383,6 +379,21 @@ private fun AppSettings(
                 index = 0,
                 count = 1,
                 modifier = listItemMotion().padding(top = 8.dp),
+            )
+        }
+        item("display header") { SectionHeader(stringResource(R.string.section_display), listItemMotion()) }
+        item("keep screen on") {
+            GroupRow(
+                row = switchRow(
+                    icon = Icons.Outlined.StayCurrentPortrait,
+                    title = stringResource(R.string.keep_screen_on),
+                    hint = stringResource(R.string.keep_screen_on_hint),
+                    checked = settings.keepScreenOn,
+                    onChange = onKeepScreenOnChange,
+                ),
+                index = 0,
+                count = 1,
+                modifier = listItemMotion(),
             )
         }
         item("windows header") { SectionHeader(stringResource(R.string.section_sync_transcript), listItemMotion()) }

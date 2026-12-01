@@ -45,7 +45,7 @@ fun languageName(tag: String, locale: Locale = Locale.getDefault()): String =
     Locale.forLanguageTag(tag).getDisplayName(locale).replaceFirstChar { it.titlecase(locale) }
 
 /**
- * A page over [LanguageSettings], as Android's own language settings: tick the languages you speak; the primary one
+ * A page over [RecognitionSettings], as Android's own language settings: tick the languages you speak; the primary one
  * is the one Yariu expects first, chosen with Make primary rather than by the order of ticking.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,14 +66,6 @@ fun LanguagesScreen(current: List<String>, onDone: (List<String>) -> Unit, onDis
         },
     ) { padding ->
         LazyColumn(contentPadding = padding) {
-            item {
-                Text(
-                    stringResource(R.string.languages_hint),
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             items(list) { tag ->
                 val on = tag in picked
                 val primary = picked.firstOrNull() == tag

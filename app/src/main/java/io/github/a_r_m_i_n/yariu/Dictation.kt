@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -30,7 +32,7 @@ object Dictation {
     sealed interface State {
         data object Idle : State
         data object Listening : State
-        /** Audio ended; waiting for the server's final text. */
+        /** Audio ended; waiting for the final text. */
         data object Finishing : State
         /** [output] says where the text went. */
         data class Done(val text: String, val output: Output) : State
@@ -48,6 +50,8 @@ object Dictation {
     /** [UNSENT]: audio a stopped process left behind ([recover]). */
     enum class ErrorKind {
         NO_MIC, NOTHING_HEARD, QUOTA, REJECTED, NETWORK, OTHER, UNSENT,
+        OFFLINE_UNAVAILABLE, OFFLINE_MODEL_MISSING, OFFLINE_LANGUAGE_UNSUPPORTED, OFFLINE_AUDIO_UNSUPPORTED, OFFLINE_FAILED,
+        OFFLINE_RAMBLER_RETRY,
         WINDOWS_UNPAIRED, WINDOWS_TARGET_CHANGED, WINDOWS_OFFLINE, WINDOWS_NO_CONFIRMATION, WINDOWS_IDENTITY_CHANGED,
         WINDOWS_BLUETOOTH_PERMISSION, WINDOWS_BLUETOOTH_OFF, WINDOWS_BLUETOOTH_OFFLINE,
         WINDOWS_NO_TARGET, WINDOWS_TOO_LONG, WINDOWS_UNSUPPORTED_TEXT, WINDOWS_INPUT_FAILED, WINDOWS_FAILED,
@@ -258,6 +262,11 @@ object Dictation {
             language = languages.firstOrNull() ?: Locale.getDefault().toLanguageTag(),
             extraLanguages = languages.drop(1),
         )
+        val offline = when (settings.recognitionMode) {
+            RecognitionMode.AUTOMATIC -> !hasInternet(app)
+            RecognitionMode.RAMBLER -> false
+            RecognitionMode.OFFLINE -> true
+        }
         val dir = File(pendingDir(app), System.currentTimeMillis().toString())
         saveRequest(dir, request, windows.activeId)
         lateinit var s: DictationSession
@@ -279,6 +288,7 @@ object Dictation {
                 }
             },
             newMic = mic ?: DebugAudio.mic(app) ?: { Microphone() },
+            localSpeech = if (offline) LocalSpeech(app, request.language) else null,
         )
         session = s
         _state.value = State.Listening
@@ -302,12 +312,17 @@ object Dictation {
     }
 
     /**
-     * Sends the kept audio of a failed dictation again. False when there is nothing to send.
+     * Handles a retry for kept audio. False when there is nothing to retry.
      */
     fun retry(): Boolean {
         val st = _state.value as? State.Error ?: return false
         val s = session ?: return false
-        if (!st.canRetry || !s.retry()) return false
+        if (!st.canRetry) return false
+        if (s.usesRambler && Prefs.settings.value.recognitionMode == RecognitionMode.OFFLINE) {
+            _state.value = State.Error(ErrorKind.OFFLINE_RAMBLER_RETRY, canRetry = true)
+            return true
+        }
+        if (!s.retry()) return false
         _state.value = State.Finishing
         return true
     }
@@ -343,7 +358,8 @@ object Dictation {
             lateinit var s: DictationSession
             val found = DictationSession.recover(dir,
                 newRecognizer = { onDone -> DebugAudio.recognizer(app, onDone) ?: S3Stream(request, onDone) },
-                onResult = { r -> main.post { finish(s, r) } })
+                onResult = { r -> main.post { finish(s, r) } },
+                localSpeech = LocalSpeech(app, request.language))
             if (found == null) {
                 dir.deleteRecursively() // stopped before any audio
                 continue
@@ -470,6 +486,7 @@ object Dictation {
     internal fun kindOf(e: Throwable): ErrorKind = when (e) {
         is Unsent -> ErrorKind.UNSENT
         is MicException, is SecurityException -> ErrorKind.NO_MIC
+        is LocalSpeechException -> e.kind
         is S3Exception -> when (e.grpcStatus) {
             8 -> ErrorKind.QUOTA // RESOURCE_EXHAUSTED
             // PERMISSION_DENIED, UNAUTHENTICATED: the key or client is refused. UNIMPLEMENTED:
@@ -519,6 +536,12 @@ internal fun Dictation.ErrorKind.message() = when (this) {
     Dictation.ErrorKind.QUOTA -> R.string.dictation_error_quota
     Dictation.ErrorKind.REJECTED -> R.string.dictation_error_rejected
     Dictation.ErrorKind.NETWORK -> R.string.dictation_error_network
+    Dictation.ErrorKind.OFFLINE_UNAVAILABLE -> R.string.offline_service_unavailable
+    Dictation.ErrorKind.OFFLINE_MODEL_MISSING -> R.string.dictation_error_offline_model
+    Dictation.ErrorKind.OFFLINE_LANGUAGE_UNSUPPORTED -> R.string.offline_language_unsupported
+    Dictation.ErrorKind.OFFLINE_AUDIO_UNSUPPORTED -> R.string.dictation_error_offline_audio
+    Dictation.ErrorKind.OFFLINE_FAILED -> R.string.dictation_error_offline_failed
+    Dictation.ErrorKind.OFFLINE_RAMBLER_RETRY -> R.string.dictation_error_offline_rambler_retry
     Dictation.ErrorKind.OTHER -> R.string.dictation_error_other
     Dictation.ErrorKind.UNSENT -> R.string.dictation_error_unsent
     Dictation.ErrorKind.WINDOWS_UNPAIRED -> R.string.sync_unpaired
@@ -540,4 +563,11 @@ internal fun Dictation.ErrorKind.message() = when (this) {
     Dictation.ErrorKind.WINDOWS_UNDO_UNAVAILABLE -> R.string.sync_undo_unavailable
     Dictation.ErrorKind.WINDOWS_UNDO_FAILED -> R.string.sync_undo_failed
     Dictation.ErrorKind.WINDOWS_INVALID_QR -> R.string.sync_invalid_qr
+}
+
+private fun hasInternet(context: Context): Boolean {
+    val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return false
+    return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 }

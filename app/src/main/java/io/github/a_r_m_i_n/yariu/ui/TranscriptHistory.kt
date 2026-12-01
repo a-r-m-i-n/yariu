@@ -1,6 +1,8 @@
 package io.github.a_r_m_i_n.yariu.ui
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -14,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -21,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -119,34 +121,25 @@ internal fun TranscriptHistoryLimitDialog(
     onSave: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var input by rememberSaveable(currentLimit) { mutableStateOf(currentLimit.toString()) }
-    val limit = input.toIntOrNull()?.takeIf { it in TRANSCRIPT_HISTORY_LIMIT }
+    var limit by rememberSaveable(currentLimit) { mutableIntStateOf(currentLimit) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.transcript_history_limit)) },
         text = {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.transcript_history_max_entries)) },
-                supportingText = {
-                    Text(
-                        stringResource(
-                            R.string.transcript_history_limit_hint,
-                            TRANSCRIPT_HISTORY_LIMIT.first,
-                            TRANSCRIPT_HISTORY_LIMIT.last,
-                        ),
-                    )
-                },
-                isError = input.isNotEmpty() && limit == null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Stepped(
+                    value = limit,
+                    range = TRANSCRIPT_HISTORY_LIMIT,
+                    step = 1,
+                    label = limit.toString(),
+                    onChange = { limit = it },
+                )
+                Text(stringResource(R.string.transcript_history_limit_hint))
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.mic_cancel)) } },
         confirmButton = {
-            TextButton(onClick = { limit?.let(onSave) }, enabled = limit != null) {
+            TextButton(onClick = { onSave(limit) }) {
                 Text(stringResource(R.string.transcript_save))
             }
         },
