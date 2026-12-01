@@ -14,7 +14,7 @@ From WSL, with the .NET SDK on your Linux `PATH`, run `bash windows/build.sh` fr
 
 Both local build commands copy the complete app to `%USERPROFILE%\Yariu` and create or update the **Yariu** shortcut on your Windows desktop. If that copy is running, exit Yariu from its tray menu before updating it. The stable Windows path is also used by Windows Firewall.
 
-The self-contained Windows 11 x64 output remains in `windows/build/publish/yariu-win-x64/`. To publish without updating your local copy on Windows, run `.\windows\build.ps1 -PublishOnly`. GitHub Actions publishes the folder as the `Yariu-Windows-x64` artifact of the **Windows** workflow. Published ZIPs will be available from [Yariu Releases](https://github.com/a-r-m-i-n/yariu/releases).
+The self-contained Windows 11 x64 output remains in `windows/build/publish/yariu-win-x64/`. To publish without updating your local copy on Windows, run `.\windows\build.ps1 -PublishOnly`. GitHub Actions publishes the folder as the `Yariu-Windows-x64` artifact of the **Windows release** workflow. Published ZIPs will be available from [Yariu Releases](https://github.com/a-r-m-i-n/yariu/releases).
 
 To start Yariu automatically for your Windows account, open **Settings…** in **Allowed devices** and enable **Start Yariu when I sign in to Windows**. The option is off by default.
 

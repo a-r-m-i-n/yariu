@@ -88,7 +88,7 @@ A failed run can be rerun from Actions; it replaces the draft's Android files.
 git tag windows-v.1.2.3 && git push origin windows-v.1.2.3
 ```
 
-The **Windows** workflow builds the tagged commit with `windows/build.ps1 -PublishOnly`,
+The **Windows release** workflow builds the tagged commit with `windows/build.ps1 -PublishOnly`,
 packages the self-contained x64 output (including `Yariu.exe` and `licenses/`), and attaches
 the ZIP to a Windows-only draft. The executable is unsigned. Review the draft, then publish
 it with **Set as the latest release** unchecked so GitHub's **Latest** still points at Android.
