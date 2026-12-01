@@ -67,6 +67,10 @@
     <string name="keep_screen_on">Keep screen on</string>
     <string name="keep_screen_on_hint">Prevent the screen from turning off.</string>
     <string name="section_display">Display</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">System default</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
     <string name="keep_screen_on_enabled">Screen will stay on in Yariu</string>
     <string name="keep_screen_on_disabled">Screen timeout restored</string>
     <string name="sync_transcript">Enable Remote Input</string>

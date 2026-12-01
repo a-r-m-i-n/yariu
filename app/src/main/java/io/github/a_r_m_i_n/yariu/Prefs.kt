@@ -1,5 +1,6 @@
 package io.github.a_r_m_i_n.yariu
 
+import android.app.UiModeManager
 import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,10 @@ enum class Output {
 
 enum class RecognitionMode {
     AUTOMATIC, RAMBLER, OFFLINE,
+}
+
+enum class ThemeMode {
+    SYSTEM, LIGHT, DARK,
 }
 
 internal const val DEFAULT_WINDOWS_UNDO_SECONDS = 8
@@ -46,6 +51,7 @@ data class Settings(
     val showWindowsKeyFavorites: Boolean = true,
     val windowsKeyboardInFront: Boolean = false,
     val recognitionMode: RecognitionMode = RecognitionMode.AUTOMATIC,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
 )
 
 /** App settings in SharedPreferences, mirrored in a StateFlow every screen and service reads. */
@@ -54,6 +60,7 @@ object Prefs {
     private const val TRANSCRIPT_HISTORY = "transcriptHistory"
     private const val LEGACY_TRANSCRIPT = "latestTranscript"
     private lateinit var sp: SharedPreferences
+    private lateinit var uiModeManager: UiModeManager
     private val _settings = MutableStateFlow(Settings())
     val settings: StateFlow<Settings> = _settings.asStateFlow()
     private val _transcriptHistory = MutableStateFlow<List<TranscriptEntry>>(emptyList())
@@ -63,6 +70,7 @@ object Prefs {
         if (::sp.isInitialized) return
         val app = context.applicationContext
         sp = app.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        uiModeManager = app.getSystemService(UiModeManager::class.java)
         app.deleteSharedPreferences("overlay")
         app.deleteSharedPreferences("access")
         val obsoleteKeys = listOf(
@@ -73,6 +81,7 @@ object Prefs {
             sp.edit().also { editor -> obsoleteKeys.forEach { editor.remove(it) } }.apply()
         }
         _settings.value = read()
+        applyThemeMode(_settings.value.themeMode)
         val saved = sp.getString(TRANSCRIPT_HISTORY, null)
         val history = if (saved != null) {
             runCatching { JSONArray(saved) }.getOrNull()?.let { array ->
@@ -97,8 +106,9 @@ object Prefs {
     }
 
     fun update(change: (Settings) -> Settings) {
+        val previous = _settings.value
         // languages leads: the first is the primary language every reader of language gets.
-        val next = change(_settings.value).let {
+        val next = change(previous).let {
             it.copy(
                 language = it.languages.firstOrNull() ?: it.language,
                 transcriptHistoryLimit = it.transcriptHistoryLimit.coerceIn(TRANSCRIPT_HISTORY_LIMIT),
@@ -114,6 +124,7 @@ object Prefs {
             .putString("recognitionMode", next.recognitionMode.name)
             .putBoolean("syncTranscript", next.syncTranscript)
             .putBoolean("keepScreenOn", next.keepScreenOn)
+            .putString("themeMode", next.themeMode.name)
             .putInt("windowsUndoSeconds", next.windowsUndoSeconds)
             .putBoolean("windowsAutoSpacing", next.windowsAutoSpacing)
             .putInt("transcriptHistoryLimit", next.transcriptHistoryLimit)
@@ -129,6 +140,18 @@ object Prefs {
         editor.apply()
         _transcriptHistory.value = limited
         _settings.value = next
+        if (next.themeMode != previous.themeMode) applyThemeMode(next.themeMode)
+    }
+
+    private fun applyThemeMode(mode: ThemeMode) {
+        uiModeManager.setApplicationNightMode(
+            when (mode) {
+                // For the application override, AUTO clears the override and follows Android.
+                ThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+                ThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+                ThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
+            },
+        )
     }
 
     internal fun addTranscript(text: String) {
@@ -150,6 +173,7 @@ object Prefs {
         val d = Settings()
         val language = sp.getString("language", null) ?: d.language
         val recognitionMode = sp.getString("recognitionMode", null)
+        val themeMode = sp.getString("themeMode", null)
         // Older favorites only stored the stroke and shared one display preference.
         val legacySymbols = sp.getBoolean("showFavoriteKeySymbols", false)
         val favorites = sp.getString("windowsKeyFavorites", null)?.split(',')?.mapNotNull { entry ->
@@ -174,6 +198,7 @@ object Prefs {
             recognitionMode = RecognitionMode.entries.find { it.name == recognitionMode } ?: d.recognitionMode,
             syncTranscript = sp.getBoolean("syncTranscript", d.syncTranscript),
             keepScreenOn = sp.getBoolean("keepScreenOn", d.keepScreenOn),
+            themeMode = ThemeMode.entries.find { it.name == themeMode } ?: d.themeMode,
             windowsUndoSeconds = sp.getInt("windowsUndoSeconds", d.windowsUndoSeconds).coerceIn(WINDOWS_UNDO_SECONDS),
             windowsAutoSpacing = sp.getBoolean("windowsAutoSpacing", d.windowsAutoSpacing),
             transcriptHistoryLimit = sp.getInt("transcriptHistoryLimit", d.transcriptHistoryLimit).coerceIn(TRANSCRIPT_HISTORY_LIMIT),

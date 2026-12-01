@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.outlined.SpaceBar
 import androidx.compose.material.icons.outlined.Settings as SettingsIcon
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconToggleButton
@@ -40,6 +42,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -67,6 +70,7 @@ import io.github.a_r_m_i_n.yariu.Dictation
 import io.github.a_r_m_i_n.yariu.R
 import io.github.a_r_m_i_n.yariu.Report
 import io.github.a_r_m_i_n.yariu.Settings
+import io.github.a_r_m_i_n.yariu.ThemeMode
 import io.github.a_r_m_i_n.yariu.TranscriptEntry
 import io.github.a_r_m_i_n.yariu.WINDOWS_UNDO_SECONDS
 import io.github.a_r_m_i_n.yariu.WindowsSync
@@ -355,6 +359,7 @@ private fun AppSettings(
     onBack: () -> Unit,
 ) {
     var showHistoryLimit by rememberSaveable { mutableStateOf(false) }
+    var showThemeMode by rememberSaveable { mutableStateOf(false) }
     SubScreen(stringResource(R.string.settings), onBack) {
         item("recognition") {
             GroupRow(
@@ -383,6 +388,18 @@ private fun AppSettings(
             )
         }
         item("display header") { SectionHeader(stringResource(R.string.section_display), listItemMotion()) }
+        item("theme") {
+            GroupRow(
+                row = linkRow(
+                    Icons.Outlined.Contrast,
+                    stringResource(R.string.theme),
+                    stringResource(settings.themeMode.label()),
+                ) { showThemeMode = true },
+                index = 0,
+                count = 2,
+                modifier = listItemMotion(),
+            )
+        }
         item("keep screen on") {
             GroupRow(
                 row = switchRow(
@@ -392,8 +409,8 @@ private fun AppSettings(
                     checked = settings.keepScreenOn,
                     onChange = onKeepScreenOnChange,
                 ),
-                index = 0,
-                count = 1,
+                index = 1,
+                count = 2,
                 modifier = listItemMotion(),
             )
         }
@@ -446,6 +463,25 @@ private fun AppSettings(
             ))
         }
     }
+    if (showThemeMode) {
+        AlertDialog(
+            onDismissRequest = { showThemeMode = false },
+            title = { Text(stringResource(R.string.theme)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Group(ThemeMode.entries.map { mode ->
+                        radioRow(stringResource(mode.label()), null, settings.themeMode == mode) {
+                            showThemeMode = false
+                            actions.update { it.copy(themeMode = mode) }
+                        }
+                    })
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showThemeMode = false }) { Text(stringResource(android.R.string.cancel)) }
+            },
+        )
+    }
     if (showHistoryLimit) {
         TranscriptHistoryLimitDialog(
             currentLimit = settings.transcriptHistoryLimit,
@@ -456,6 +492,12 @@ private fun AppSettings(
             onDismiss = { showHistoryLimit = false },
         )
     }
+}
+
+private fun ThemeMode.label() = when (this) {
+    ThemeMode.SYSTEM -> R.string.theme_system
+    ThemeMode.LIGHT -> R.string.theme_light
+    ThemeMode.DARK -> R.string.theme_dark
 }
 
 @Composable
