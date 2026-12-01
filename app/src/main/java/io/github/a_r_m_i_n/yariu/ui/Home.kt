@@ -66,8 +66,10 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -527,11 +529,13 @@ private fun ThemeMode.label() = when (this) {
 
 @Composable
 private fun About(version: String, actions: HomeActions, onLicences: () -> Unit, onBack: () -> Unit) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
+    val configuration = LocalConfiguration.current
+    val theme = LocalContext.current.theme
     val iconSize = 48.dp
     val iconPixels = with(LocalDensity.current) { iconSize.roundToPx() }
-    val appIcon = remember(context, iconPixels) {
-        context.getDrawable(R.mipmap.ic_launcher)?.toBitmap(iconPixels, iconPixels)?.asImageBitmap()
+    val appIcon = remember(resources, configuration, theme, iconPixels) {
+        resources.getDrawable(R.mipmap.ic_launcher, theme)?.toBitmap(iconPixels, iconPixels)?.asImageBitmap()
     }
     val rows = listOf(
         linkRow(Icons.Outlined.BugReport, stringResource(R.string.report_problem), stringResource(R.string.report_problem_hint)) {

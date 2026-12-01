@@ -24,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -49,7 +50,7 @@ internal fun RecognitionSettings(
     val context = LocalContext.current
     val languages = if (settings.languagesFromKeyboard) keyboard else settings.languages
     val language = languages.firstOrNull()?.let { Locale.forLanguageTag(it) }?.toLanguageTag()
-        ?: Locale.getDefault().toLanguageTag()
+        ?: LocalLocale.current.platformLocale.toLanguageTag()
     var models by remember(language) { mutableStateOf<OfflineModels?>(null) }
     var request by remember(language) { mutableStateOf<Pair<Int, String?>>(0 to null) }
     var downloading by remember(language) { mutableStateOf<String?>(null) }
