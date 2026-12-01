@@ -135,6 +135,7 @@ fun YariuApp() {
                 },
                 pressWindowsKey = Dictation::pressWindowsKey,
                 resendTranscript = { Dictation.resendTranscript(context, it) },
+                sendClipboard = { Dictation.sendClipboard(context, it) },
                 finishDictationWithEnter = { Dictation.stop(sendEnter = true) },
                 saveEditedTranscript = Dictation::saveEditedTranscript,
                 selectTranscript = Dictation::selectTranscript,

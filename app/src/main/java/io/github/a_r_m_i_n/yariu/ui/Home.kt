@@ -1,6 +1,7 @@
 package io.github.a_r_m_i_n.yariu.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -57,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
@@ -92,6 +93,7 @@ class HomeActions(
     val finishDictationWithEnter: () -> Unit = {},
     val saveEditedTranscript: (String) -> Boolean = { false },
     val selectTranscript: (String) -> Boolean = { false },
+    val sendClipboard: (String) -> Unit = {},
 ) {
     companion object {
         val None = HomeActions({}, {}, {})
@@ -208,64 +210,80 @@ fun Home(
             BoxWithConstraints(
                 Modifier.fillMaxSize().padding(padding),
             ) {
-                // On short screens the page scrolls, so the transcript's actions stay reachable.
-                val showFavorites = settings.syncTranscript && settings.showWindowsKeyFavorites
-                val scrollThreshold = if (showFavorites) 576.dp else 480.dp
-                val scrollPage = maxHeight < scrollThreshold * LocalDensity.current.fontScale.coerceAtLeast(1f)
-                Column(
-                    modifier = if (scrollPage) Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
-                    else Modifier.fillMaxHeight(),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    val spaceAboveMic = if (scrollPage) Modifier else Modifier.weight(1f)
-                    Column(spaceAboveMic.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-                        MainSwitch(
-                            label = R.string.sync_transcript,
-                            settingsLabel = R.string.sync_settings,
-                            on = settings.syncTranscript,
-                            enabled = true,
-                            onOpenSettings = { open(Page.SYNC) },
-                            onChange = { on ->
-                                actions.toggleSync(on)
-                                if (on && pairedPc == null) open(Page.SYNC)
-                            },
-                        )
-                        val transcriptSpace = if (scrollPage) Modifier.heightIn(max = 280.dp) else Modifier.weight(1f, fill = false)
-                        Transcript(
-                            transcript = transcript,
-                            onCopy = actions.copyTranscript,
-                            onResend = actions.resendTranscript,
-                            onSaveEdit = actions.saveEditedTranscript,
-                            onOpenHistory = { open(Page.HISTORY) },
-                            editEnabled = transcriptActionsEnabled,
-                            syncEnabled = settings.syncTranscript,
-                            resendEnabled = pairedPc != null && transcriptActionsEnabled,
-                            modifier = transcriptSpace.padding(top = 24.dp),
-                            syncError = syncError,
-                        )
+                val viewportHeight = constraints.maxHeight
+                val panelGap = 24.dp
+                val minCardHeight = (if (settings.syncTranscript) 152.dp else 128.dp) *
+                    LocalDensity.current.fontScale.coerceAtLeast(1f)
+                val minPanelHeight = minCardHeight + panelGap * 2
+                Layout(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    content = {
+                        Box(Modifier.padding(horizontal = 16.dp)) {
+                            MainSwitch(
+                                label = R.string.sync_transcript,
+                                settingsLabel = R.string.sync_settings,
+                                on = settings.syncTranscript,
+                                enabled = true,
+                                onOpenSettings = { open(Page.SYNC) },
+                                onChange = { on ->
+                                    actions.toggleSync(on)
+                                    if (on && pairedPc == null) open(Page.SYNC)
+                                },
+                            )
+                        }
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = panelGap)) {
+                            TranscriptPanel(
+                                transcript = transcript,
+                                onCopy = actions.copyTranscript,
+                                onResend = actions.resendTranscript,
+                                onSendClipboard = actions.sendClipboard,
+                                onSaveEdit = actions.saveEditedTranscript,
+                                onOpenHistory = { open(Page.HISTORY) },
+                                editEnabled = transcriptActionsEnabled,
+                                syncEnabled = settings.syncTranscript,
+                                resendEnabled = pairedPc != null && transcriptActionsEnabled,
+                                modifier = Modifier.fillMaxSize(),
+                                syncError = syncError,
+                            )
+                        }
+                        Box {
+                            PushToTalk(
+                                dictation = dictation,
+                                onToggle = actions.toggleDictation,
+                                onHold = actions.holdDictation,
+                                onDiscard = actions.discardDictation,
+                                onFinishWithEnter = actions.finishDictationWithEnter,
+                                modifier = Modifier.padding(bottom = 8.dp),
+                                syncError = syncError,
+                                syncEnabled = settings.syncTranscript,
+                                manualWindowsInputSending = manualWindowsInputSending,
+                                onWindowsKey = actions.pressWindowsKey,
+                                onOpenTrackpad = { open(Page.TRACKPAD) },
+                                windowsKeyboardInFront = settings.windowsKeyboardInFront,
+                                onChangeWindowsKeyboardInFront = { inFront ->
+                                    set { it.copy(windowsKeyboardInFront = inFront) }
+                                },
+                                windowsKeyFavorites = settings.windowsKeyFavorites,
+                                showWindowsKeyFavorites = settings.showWindowsKeyFavorites,
+                                onChangeWindowsKeyFavorites = { change ->
+                                    set { it.copy(windowsKeyFavorites = change(it.windowsKeyFavorites)) }
+                                },
+                            )
+                        }
+                    },
+                ) { (switch, panel, controls), constraints ->
+                    val wrapHeight = constraints.copy(minHeight = 0)
+                    val switchPlaceable = switch.measure(wrapHeight)
+                    val controlsPlaceable = controls.measure(wrapHeight)
+                    // The panel gets all remaining space. If it would be too short, the page scrolls.
+                    val panelHeight = (viewportHeight - switchPlaceable.height - controlsPlaceable.height)
+                        .coerceAtLeast(minPanelHeight.roundToPx())
+                    val panelPlaceable = panel.measure(wrapHeight.copy(minHeight = panelHeight, maxHeight = panelHeight))
+                    layout(constraints.maxWidth, switchPlaceable.height + panelHeight + controlsPlaceable.height) {
+                        switchPlaceable.placeRelative(0, 0)
+                        panelPlaceable.placeRelative(0, switchPlaceable.height)
+                        controlsPlaceable.placeRelative(0, switchPlaceable.height + panelHeight)
                     }
-                    PushToTalk(
-                        dictation = dictation,
-                        onToggle = actions.toggleDictation,
-                        onHold = actions.holdDictation,
-                        onDiscard = actions.discardDictation,
-                        onFinishWithEnter = actions.finishDictationWithEnter,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                        syncError = syncError,
-                        syncEnabled = settings.syncTranscript,
-                        manualWindowsInputSending = manualWindowsInputSending,
-                        onWindowsKey = actions.pressWindowsKey,
-                        onOpenTrackpad = { open(Page.TRACKPAD) },
-                        windowsKeyboardInFront = settings.windowsKeyboardInFront,
-                        onChangeWindowsKeyboardInFront = { inFront ->
-                            set { it.copy(windowsKeyboardInFront = inFront) }
-                        },
-                        windowsKeyFavorites = settings.windowsKeyFavorites,
-                        showWindowsKeyFavorites = settings.showWindowsKeyFavorites,
-                        onChangeWindowsKeyFavorites = { change ->
-                            set { it.copy(windowsKeyFavorites = change(it.windowsKeyFavorites)) }
-                        },
-                    )
                 }
             }
         }

@@ -46,6 +46,12 @@
     <string name="transcript_resend_title">Send transcript again?</string>
     <string name="transcript_resend_confirm">The text will go to the current input field on your Windows PC. Check that your cursor is in the right place.</string>
     <string name="transcript_resent">Transcript sent to Windows</string>
+    <string name="clipboard_title">Clipboard</string>
+    <string name="clipboard_empty">The clipboard is empty.</string>
+    <string name="clipboard_no_text">There is no text in the clipboard.</string>
+    <string name="clipboard_clear">Clear</string>
+    <string name="clipboard_send">Send</string>
+    <string name="clipboard_sent">Clipboard text sent to Windows</string>
     <string name="version">Version %1$s</string>
 
     <!-- Home and settings -->

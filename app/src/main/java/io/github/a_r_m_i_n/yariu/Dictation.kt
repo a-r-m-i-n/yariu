@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
+import androidx.annotation.StringRes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -139,8 +140,18 @@ object Dictation {
     }
 
     fun resendTranscript(context: Context, text: String) {
+        if (text != _transcript.value) return
+        sendManualWindowsText(context, text, R.string.transcript_resent)
+    }
+
+    fun sendClipboard(context: Context, text: String) {
+        if (text.isEmpty()) return
+        sendManualWindowsText(context, text, R.string.clipboard_sent)
+    }
+
+    private fun sendManualWindowsText(context: Context, text: String, @StringRes successMessage: Int) {
         if (!Prefs.settings.value.syncTranscript || !canSendWindowsInput() ||
-            WindowsSync.targets.value.active == null || text != _transcript.value
+            WindowsSync.targets.value.active == null
         ) return
         clearWindowsUndo()
         val app = context.applicationContext
@@ -148,7 +159,7 @@ object Dictation {
             val delivery = WindowsSync.send(text)
             if (delivery.error == null) {
                 offerWindowsUndo(delivery.undo)
-                Toast.makeText(app, R.string.transcript_resent, Toast.LENGTH_SHORT).show()
+                Toast.makeText(app, successMessage, Toast.LENGTH_SHORT).show()
             }
             delivery.error
         }

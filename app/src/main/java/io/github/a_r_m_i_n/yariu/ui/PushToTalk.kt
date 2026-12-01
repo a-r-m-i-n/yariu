@@ -1,5 +1,7 @@
 package io.github.a_r_m_i_n.yariu.ui
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -31,20 +33,25 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -71,6 +78,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -97,12 +105,15 @@ import io.github.a_r_m_i_n.yariu.WindowsSync.KeyStroke
 import io.github.a_r_m_i_n.yariu.message
 
 private val pushToTalkGradient = Brush.verticalGradient(listOf(Color(0xFFAE0000), Color(0xFFAF0101)))
+private val textPanelActionPadding = 6.dp
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun Transcript(
+internal fun TranscriptPanel(
     transcript: String?,
     onCopy: (String) -> Unit,
     onResend: (String) -> Unit,
+    onSendClipboard: (String) -> Unit,
     onSaveEdit: (String) -> Boolean,
     onOpenHistory: () -> Unit,
     editEnabled: Boolean,
@@ -111,56 +122,108 @@ internal fun Transcript(
     modifier: Modifier = Modifier,
     syncError: DeliveryError? = null,
 ) {
+    var clipboardSelected by rememberSaveable(syncEnabled) { mutableStateOf(false) }
+    val showClipboard = syncEnabled && clipboardSelected
+    Card(modifier.fillMaxWidth()) {
+        if (syncEnabled) {
+            PrimaryTabRow(
+                selectedTabIndex = if (showClipboard) 1 else 0,
+                containerColor = Color.Transparent,
+            ) {
+                Tab(
+                    selected = !showClipboard,
+                    onClick = { clipboardSelected = false },
+                    text = { Text(stringResource(R.string.transcript_title)) },
+                )
+                Tab(
+                    selected = showClipboard,
+                    onClick = { clipboardSelected = true },
+                    text = { Text(stringResource(R.string.clipboard_title)) },
+                )
+            }
+        }
+        val contentSpace = Modifier.weight(1f)
+        if (showClipboard) {
+            ClipboardPreview(
+                enabled = resendEnabled,
+                onSend = onSendClipboard,
+                syncError = syncError,
+                modifier = contentSpace,
+            )
+        } else {
+            TranscriptContent(
+                transcript = transcript,
+                onCopy = onCopy,
+                onResend = onResend,
+                onSaveEdit = onSaveEdit,
+                onOpenHistory = onOpenHistory,
+                editEnabled = editEnabled,
+                syncEnabled = syncEnabled,
+                resendEnabled = resendEnabled,
+                syncError = syncError,
+                modifier = contentSpace,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TranscriptContent(
+    transcript: String?,
+    onCopy: (String) -> Unit,
+    onResend: (String) -> Unit,
+    onSaveEdit: (String) -> Boolean,
+    onOpenHistory: () -> Unit,
+    editEnabled: Boolean,
+    syncEnabled: Boolean,
+    resendEnabled: Boolean,
+    syncError: DeliveryError?,
+    modifier: Modifier,
+) {
     var confirmResend by remember(transcript, syncEnabled, resendEnabled) { mutableStateOf(false) }
     var editingText by rememberSaveable { mutableStateOf<String?>(null) }
-    Card(modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    val actionIconColors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+    Column(modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp)) {
+        if (!syncEnabled) {
+            Text(
+                stringResource(R.string.transcript_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        key(transcript) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .padding(top = 8.dp),
+            ) {
+                if (syncError != null) TextDeliveryError(syncError)
                 Text(
-                    stringResource(R.string.transcript_title),
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
+                    transcript ?: stringResource(R.string.transcript_empty),
+                    style = MaterialTheme.typography.bodyLarge,
                 )
-                IconButton(onClick = onOpenHistory) {
-                    Icon(Icons.Outlined.History, contentDescription = stringResource(R.string.transcript_history))
-                }
             }
-            key(transcript) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .padding(top = 8.dp),
-                ) {
-                    if (syncError != null) {
-                        Text(
-                            syncError.message(LocalContext.current),
-                            Modifier.padding(bottom = 8.dp),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                    Text(
-                        transcript ?: stringResource(R.string.transcript_empty),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = textPanelActionPadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onOpenHistory, colors = actionIconColors) {
+                Icon(Icons.Outlined.History, contentDescription = stringResource(R.string.transcript_history))
             }
             if (transcript != null) {
-                Row(Modifier.fillMaxWidth()) {
-                    TextButton(onClick = { onCopy(transcript) }) {
-                        Text(stringResource(R.string.transcript_copy))
+                IconButton(onClick = { onCopy(transcript) }, colors = actionIconColors) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = stringResource(R.string.transcript_copy))
+                }
+                FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { editingText = transcript }, enabled = editEnabled) {
+                        Text(stringResource(R.string.transcript_edit))
                     }
-                    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { editingText = transcript }, enabled = editEnabled) {
-                            Text(stringResource(R.string.transcript_edit))
-                        }
-                        if (syncEnabled) {
-                            TextButton(onClick = { confirmResend = true }, enabled = resendEnabled) {
-                                Text(stringResource(R.string.transcript_resend))
-                            }
+                    if (syncEnabled) {
+                        TextButton(onClick = { confirmResend = true }, enabled = resendEnabled) {
+                            Text(stringResource(R.string.transcript_resend))
                         }
                     }
                 }
@@ -195,6 +258,85 @@ internal fun Transcript(
             },
         )
     }
+}
+
+@Composable
+private fun ClipboardPreview(
+    enabled: Boolean,
+    onSend: (String) -> Unit,
+    syncError: DeliveryError?,
+    modifier: Modifier,
+) {
+    val context = LocalContext.current
+    val clipboard = remember(context) { context.getSystemService(ClipboardManager::class.java) }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    var hasClip by remember(clipboard, windowFocused) { mutableStateOf(false) }
+    var preview by remember(clipboard, windowFocused) { mutableStateOf<String?>(null) }
+    DisposableEffect(clipboard, windowFocused) {
+        if (clipboard == null || !windowFocused) return@DisposableEffect onDispose {}
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            val description = clipboard.primaryClipDescription
+            hasClip = description != null
+            val hasText = description?.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) == true ||
+                description?.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML) == true
+            val clip = if (hasText) clipboard.primaryClip else null
+            preview = clip?.let {
+                (0 until it.itemCount).mapNotNull { index -> it.getItemAt(index).text }
+                    .joinToString("\n").trim().takeIf(String::isNotEmpty)
+            }
+        }
+        clipboard.addPrimaryClipChangedListener(listener)
+        listener.onPrimaryClipChanged()
+        onDispose { clipboard.removePrimaryClipChangedListener(listener) }
+    }
+
+    val text = preview
+    val emptyMessage = if (hasClip) R.string.clipboard_no_text else R.string.clipboard_empty
+    Column(modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp)) {
+        key(text) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 8.dp),
+            ) {
+                if (syncError != null) TextDeliveryError(syncError)
+                Text(
+                    text ?: stringResource(emptyMessage),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = textPanelActionPadding),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                enabled = windowFocused && hasClip,
+                onClick = { clipboard?.clearPrimaryClip() },
+            ) {
+                Text(stringResource(R.string.clipboard_clear))
+            }
+            TextButton(
+                enabled = enabled && windowFocused && text != null,
+                onClick = { if (text != null) onSend(text) },
+            ) {
+                Text(stringResource(R.string.clipboard_send))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextDeliveryError(error: DeliveryError) {
+    Text(
+        error.message(LocalContext.current),
+        Modifier.padding(bottom = 8.dp),
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodyMedium,
+    )
 }
 
 @Composable
