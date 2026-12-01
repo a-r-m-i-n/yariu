@@ -55,7 +55,7 @@ internal sealed class Pairing
         {
             byte[] hash = File.ReadAllBytes(legacyFile);
             if (hash.Length != 32) throw new IOException("Yariu’s saved pairing is damaged.");
-            phones = [new Credential(new Phone(Guid.NewGuid()), "Previously paired phone", Links.None, hash, Legacy: true)];
+            phones = [new Credential(new Phone(Guid.NewGuid()), "Previously paired device", Links.None, hash, Legacy: true)];
             SavePhones(phones);
         }
         else
@@ -70,7 +70,12 @@ internal sealed class Pairing
         get
         {
             lock (gate) return phones.Select(entry =>
-                new PhoneInfo(entry.Phone.Id, entry.Name, entry.Connections, entry.Legacy)).ToArray();
+                new PhoneInfo(entry.Phone.Id, entry.Name switch
+                {
+                    "Previously paired phone" when entry.Legacy => "Previously paired device",
+                    "Android phone" or "Android device" => "Device",
+                    _ => entry.Name,
+                }, entry.Connections, entry.Legacy)).ToArray();
         }
     }
 
@@ -87,21 +92,21 @@ internal sealed class Pairing
         }
     }
 
-    public string CreateOffer(IPAddress address, int port, X509Certificate2 identity) =>
+    public string? CreateOffer(IPAddress address, int port, X509Certificate2 identity) =>
         CreateOffer($"ip={address}&port={port}", identity, Links.LocalNetwork);
 
-    public string CreateBluetoothOffer(string address, X509Certificate2 identity) =>
+    public string? CreateBluetoothOffer(string address, X509Certificate2 identity) =>
         CreateOffer($"bt={Uri.EscapeDataString(address)}", identity, Links.Bluetooth);
 
-    private string CreateOffer(string endpoint, X509Certificate2 identity, Links connection)
+    private string? CreateOffer(string endpoint, X509Certificate2 identity, Links connection)
     {
         string code = NewSecret();
         lock (gate)
         {
+            if (offerRedeemed) return null;
             offerHash = Hash(code);
             offerLink = connection;
             offerStartedAt = Environment.TickCount64;
-            offerRedeemed = false;
         }
 
         string name = Uri.EscapeDataString(Environment.MachineName);
@@ -117,16 +122,16 @@ internal sealed class Pairing
 
             var existing = FindCredential(existingKey);
             string key = existing is null ? NewSecret() : existingKey;
-            string phoneName = ReadName(name) ?? existing?.Name ?? "Android phone";
+            string deviceName = ReadName(name) ?? existing?.Name ?? "Device";
             if (existing is null)
             {
-                var next = new Credential(new Phone(Guid.NewGuid()), phoneName, offerLink, Hash(key), Legacy: false);
+                var next = new Credential(new Phone(Guid.NewGuid()), deviceName, offerLink, Hash(key), Legacy: false);
                 SavePhones([.. phones, next]);
             }
-            else if (existing.Name != phoneName || !existing.Connections.HasFlag(offerLink))
+            else if (existing.Name != deviceName || !existing.Connections.HasFlag(offerLink))
             {
                 // Keep the credential and its revocation token when refreshing a connection.
-                var updated = existing with { Name = phoneName, Connections = existing.Connections | offerLink };
+                var updated = existing with { Name = deviceName, Connections = existing.Connections | offerLink };
                 SavePhones(phones.Select(entry => entry == existing ? updated : entry).ToArray());
             }
             offerHash = null;
@@ -140,12 +145,15 @@ internal sealed class Pairing
         lock (gate) return FindCredential(key)?.Phone;
     }
 
-    public void CancelOffer()
+    // Report a redemption that won the race with a request to cancel or refresh the code.
+    public bool CancelOffer()
     {
         lock (gate)
         {
+            bool redeemed = offerRedeemed;
             offerHash = null;
             offerRedeemed = false;
+            return redeemed;
         }
     }
 

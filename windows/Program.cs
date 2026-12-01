@@ -39,7 +39,7 @@ internal static class Program
             using var startupDeadline = new System.Windows.Forms.Timer { Interval = 15_000 };
             using var iconStream = typeof(Program).Assembly.GetManifestResourceStream("Yariu.ico")!;
             using var appIcon = new Icon(iconStream);
-            using var window = new DevicesWindow { Icon = appIcon };
+            using var window = new DevicesWindow(stopping.Token) { Icon = appIcon };
             using var tray = new Tray(window);
             using var clipboard = new TranscriptClipboard();
             _ = window.Handle;
@@ -103,13 +103,14 @@ internal static class Program
                 int port = new Uri(server.Urls.Single()).Port;
                 if (port != preferredPort) File.WriteAllText(portFile, port.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 stage = "show the device controls";
-                await window.InvokeAsync(() =>
+                await window.InvokeAsync(async _ =>
                 {
                     startup.ThrowIfCancellationRequested();
                     startupDeadline.Stop();
                     tray.ReceiverReady(pairing, identity, port);
-                }, startup);
-                bluetooth = RunBluetoothAsync(window, port, stopping);
+                    bluetooth = Task.Run(() => RunBluetoothAsync(window, port, stopping));
+                    await tray.ConfigureFirewallOnStartupAsync();
+                }, stopping);
                 await Task.Delay(Timeout.Infinite, stopping);
             }
             finally

@@ -2,6 +2,7 @@ package io.github.a_r_m_i_n.yariu.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -59,7 +60,13 @@ internal fun SyncSettings(onBack: () -> Unit) {
         error = null
         scope.launch {
             try {
-                error = WindowsSync.pair(qr)?.message()
+                val failure = WindowsSync.pair(qr)
+                if (failure == null) {
+                    Toast.makeText(context, R.string.sync_pair_success, Toast.LENGTH_SHORT).show()
+                    onBack()
+                } else {
+                    error = failure.message()
+                }
             } finally {
                 busy = false
             }
@@ -89,6 +96,7 @@ internal fun SyncSettings(onBack: () -> Unit) {
     }
     val scan = {
         scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setCaptureActivity(PairingScannerActivity::class.java)
             .setPrompt(prompt).setBeepEnabled(false).setOrientationLocked(false))
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->

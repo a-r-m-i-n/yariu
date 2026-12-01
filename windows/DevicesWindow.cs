@@ -5,16 +5,23 @@ namespace Yariu.Windows;
 internal sealed class DevicesWindow : Form
 {
     private readonly Label status = new() { AutoSize = true, Dock = DockStyle.Fill, Text = "Starting Yariu…" };
+    private readonly Label firewallWarning = new() { AutoSize = true, Dock = DockStyle.Fill, Visible = false };
     private readonly Label legacyHint = new()
     {
         Text = "For older pairings, scan a new QR code for each connection you use to record it here.",
         AutoSize = true, Dock = DockStyle.Fill, Visible = false,
     };
-    private readonly Button add = new() { AutoSize = true, Text = "Pair Android phone…", Enabled = false };
-    private readonly Button remove = new() { AutoSize = true, Text = "Remove access…", Enabled = false };
-    private readonly DataGridView phones = new()
+    private readonly Button add = new()
     {
-        AccessibleName = "Allowed phones",
+        AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Text = "Pair Device…", Enabled = false,
+    };
+    private readonly Button remove = new()
+    {
+        AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Text = "Remove access…", Enabled = false,
+    };
+    private readonly DataGridView devices = new()
+    {
+        AccessibleName = "Allowed devices",
         Dock = DockStyle.Fill,
         ReadOnly = true,
         AllowUserToAddRows = false,
@@ -26,28 +33,35 @@ internal sealed class DevicesWindow : Form
         SelectionMode = DataGridViewSelectionMode.FullRowSelect,
     };
 
+    private readonly CancellationToken stopping;
     private Pairing? pairing;
     private X509Certificate2? identity;
     private PairingDialog? pairingDialog;
+    private SettingsDialog? settingsDialog;
     private int port;
+    private bool configuringFirewall;
+    private string? firewallResult;
     private string? bluetoothAddress;
     private string bluetoothStatus = "Checking Bluetooth…";
 
-    public DevicesWindow()
+    public DevicesWindow(CancellationToken stopping)
     {
-        Text = "Allowed phones · Yariu";
+        this.stopping = stopping;
+        SuspendLayout();
+        Text = "Allowed devices · Yariu";
+        AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(600, 380);
-        MinimumSize = new Size(530, 320);
-        phones.Columns.AddRange(
-            new DataGridViewTextBoxColumn { HeaderText = "Phone", FillWeight = 46, MinimumWidth = 145 },
+        devices.Columns.AddRange(
+            new DataGridViewTextBoxColumn { HeaderText = "Device", FillWeight = 46, MinimumWidth = 145 },
             new DataGridViewTextBoxColumn { HeaderText = "Local network", FillWeight = 27, MinimumWidth = 110 },
             new DataGridViewTextBoxColumn { HeaderText = "Bluetooth", FillWeight = 27, MinimumWidth = 110 });
-        phones.SelectionChanged += (_, _) => remove.Enabled = SelectedPhone != null;
+        devices.SelectionChanged += (_, _) => remove.Enabled = SelectedDevice != null;
 
-        var content = new TableLayoutPanel { ColumnCount = 1, RowCount = 5, Dock = DockStyle.Fill, Padding = new Padding(16) };
+        var content = new TableLayoutPanel { ColumnCount = 1, RowCount = 6, Dock = DockStyle.Fill, Padding = new Padding(16) };
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -55,24 +69,106 @@ internal sealed class DevicesWindow : Form
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         content.Controls.Add(new Label
         {
-            Text = "These phones can send text and control the keyboard and mouse.",
+            Text = "These devices can send text and control the keyboard and mouse.",
             AutoSize = true, Dock = DockStyle.Fill,
         }, 0, 0);
         content.Controls.Add(status, 0, 1);
-        content.Controls.Add(phones, 0, 2);
-        content.Controls.Add(legacyHint, 0, 3);
+        content.Controls.Add(firewallWarning, 0, 2);
+        content.Controls.Add(devices, 0, 3);
+        content.Controls.Add(legacyHint, 0, 4);
+        var settings = new Button { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Text = "Settings…" };
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
-        buttons.Controls.AddRange([add, remove]);
-        content.Controls.Add(buttons, 0, 4);
+        buttons.Controls.AddRange([add, remove, settings]);
+        content.Controls.Add(buttons, 0, 5);
         Controls.Add(content);
 
         add.Click += (_, _) => ShowPairing();
-        remove.Click += (_, _) => RemovePhone();
+        remove.Click += (_, _) => RemoveDevice();
+        settings.Click += (_, _) => ShowSettings();
+        ResumeLayout(false);
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        FitToWorkingArea();
+        base.OnLoad(e);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (!e.Cancel) FitToWorkingArea();
+    }
+
+    private void FitToWorkingArea()
+    {
+        Rectangle workArea = Screen.FromControl(this).WorkingArea;
+        MinimumSize = new Size(Math.Min(LogicalToDeviceUnits(530), workArea.Width),
+            Math.Min(LogicalToDeviceUnits(320), workArea.Height));
+        if (WindowState != FormWindowState.Normal ||
+            (Width <= workArea.Width && Height <= workArea.Height)) return;
+
+        int width = Math.Min(Width, workArea.Width);
+        int height = Math.Min(Height, workArea.Height);
+        Bounds = new Rectangle(Math.Clamp(Left, workArea.Left, workArea.Right - width),
+            Math.Clamp(Top, workArea.Top, workArea.Bottom - height), width, height);
+    }
+
+    private void ShowSettings()
+    {
+        using var dialog = new SettingsDialog { Icon = Icon };
+        settingsDialog = dialog;
+        dialog.ConfigureFirewallRequested += (_, _) => _ = ConfigureFirewallAsync();
+        UpdateFirewallSettings();
+        try
+        {
+            dialog.ShowDialog(this);
+        }
+        finally
+        {
+            settingsDialog = null;
+        }
+    }
+
+    private void UpdateFirewallSettings()
+    {
+        settingsDialog?.SetFirewallStatus(port == 0 ? "The local network receiver is unavailable."
+            : configuringFirewall ? $"Checking Windows Defender Firewall for TCP port {port}…"
+            : firewallResult ?? $"Windows Defender Firewall is configured for TCP port {port} on private networks.",
+            port != 0 && !configuringFirewall);
     }
 
     public string StartupStatus => status.Text;
 
     public void SetStatus(string message) => status.Text = message;
+
+    public async Task<string?> ConfigureFirewallAsync()
+    {
+        if (port == 0 || configuringFirewall || stopping.IsCancellationRequested) return null;
+
+        int receiverPort = port;
+        configuringFirewall = true;
+        UpdateFirewallSettings();
+        try
+        {
+            string? warning = await Task.Run(() => ReceiverFirewall.EnsureAsync(receiverPort, stopping), stopping);
+            if (IsDisposed || stopping.IsCancellationRequested || port != receiverPort) return null;
+
+            firewallResult = warning;
+            firewallWarning.Text = warning ?? "";
+            firewallWarning.Visible = warning is not null;
+            return warning;
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            configuringFirewall = false;
+            if (!IsDisposed && !stopping.IsCancellationRequested) UpdateFirewallSettings();
+        }
+    }
 
     public void ReceiverReady(Pairing activePairing, X509Certificate2 certificate, int port)
     {
@@ -80,7 +176,7 @@ internal sealed class DevicesWindow : Form
         identity = certificate;
         this.port = port;
         add.Enabled = true;
-        UpdatePhones();
+        UpdateDevices();
     }
 
     public void StartupFailed(string message)
@@ -88,8 +184,12 @@ internal sealed class DevicesWindow : Form
         ClosePairing();
         pairing = null;
         identity = null;
+        port = 0;
+        firewallResult = null;
+        firewallWarning.Visible = false;
+        UpdateFirewallSettings();
         add.Enabled = false;
-        UpdatePhones();
+        UpdateDevices();
         SetStatus(message);
     }
 
@@ -104,11 +204,10 @@ internal sealed class DevicesWindow : Form
 
         var dialog = new PairingDialog(pairing, identity, port, bluetoothAddress, bluetoothStatus) { Icon = Icon };
         pairingDialog = dialog;
-        dialog.PhonePaired += (_, _) => UpdatePhones();
         dialog.FormClosed += (_, _) =>
         {
             pairingDialog = null;
-            UpdatePhones();
+            UpdateDevices();
         };
         dialog.Show(this);
     }
@@ -118,7 +217,7 @@ internal sealed class DevicesWindow : Form
     public void BluetoothReady(string address)
     {
         bluetoothAddress = address;
-        bluetoothStatus = "For Bluetooth, pair the phone and PC in system settings first.";
+        bluetoothStatus = "For Bluetooth, pair the device and PC in system settings first.";
         pairingDialog?.UpdateBluetooth(bluetoothAddress, bluetoothStatus);
     }
 
@@ -134,53 +233,53 @@ internal sealed class DevicesWindow : Form
         pairingDialog?.UpdateBluetooth(bluetoothAddress, bluetoothStatus);
     }
 
-    private Pairing.PhoneInfo? SelectedPhone =>
-        phones.SelectedRows.Count == 0 ? null : phones.SelectedRows[0].Tag as Pairing.PhoneInfo;
+    private Pairing.PhoneInfo? SelectedDevice =>
+        devices.SelectedRows.Count == 0 ? null : devices.SelectedRows[0].Tag as Pairing.PhoneInfo;
 
-    private void UpdatePhones()
+    private void UpdateDevices()
     {
-        var selected = SelectedPhone?.Id;
+        var selected = SelectedDevice?.Id;
         var allowed = pairing?.Phones ?? [];
-        legacyHint.Visible = allowed.Any(phone =>
-            phone.Legacy && phone.Connections != (Pairing.Links.LocalNetwork | Pairing.Links.Bluetooth));
-        phones.Rows.Clear();
+        legacyHint.Visible = allowed.Any(device =>
+            device.Legacy && device.Connections != (Pairing.Links.LocalNetwork | Pairing.Links.Bluetooth));
+        devices.Rows.Clear();
         DataGridViewRow? nextSelection = null;
-        foreach (var phone in allowed)
+        foreach (var device in allowed)
         {
-            int rowIndex = phones.Rows.Add(
-                $"{phone.Name} ({phone.Id.ToString("N")[..6]})",
-                ConnectionStatus(phone, Pairing.Links.LocalNetwork),
-                ConnectionStatus(phone, Pairing.Links.Bluetooth));
-            var row = phones.Rows[rowIndex];
-            row.Tag = phone;
-            if (phone.Id == selected) nextSelection = row;
+            int rowIndex = devices.Rows.Add(
+                $"{device.Name} ({device.Id.ToString("N")[..6]})",
+                ConnectionStatus(device, Pairing.Links.LocalNetwork),
+                ConnectionStatus(device, Pairing.Links.Bluetooth));
+            var row = devices.Rows[rowIndex];
+            row.Tag = device;
+            if (device.Id == selected) nextSelection = row;
         }
-        if (nextSelection == null && phones.Rows.Count > 0) nextSelection = phones.Rows[0];
-        if (nextSelection != null) phones.CurrentCell = nextSelection.Cells[0];
+        if (nextSelection == null && devices.Rows.Count > 0) nextSelection = devices.Rows[0];
+        if (nextSelection != null) devices.CurrentCell = nextSelection.Cells[0];
         remove.Enabled = nextSelection != null;
         if (pairing != null)
         {
             status.Text = allowed.Length switch
             {
-                0 => "No phones allowed yet.",
-                1 => "1 phone allowed.",
-                int count => $"{count} phones allowed.",
+                0 => "No devices allowed yet.",
+                1 => "1 device allowed.",
+                int count => $"{count} devices allowed.",
             };
         }
     }
 
-    private static string ConnectionStatus(Pairing.PhoneInfo phone, Pairing.Links connection) =>
-        phone.Connections.HasFlag(connection) ? "Paired" : phone.Legacy ? "Not recorded" : "Not paired";
+    private static string ConnectionStatus(Pairing.PhoneInfo device, Pairing.Links connection) =>
+        device.Connections.HasFlag(connection) ? "Paired" : device.Legacy ? "Not recorded" : "Not paired";
 
-    private void RemovePhone()
+    private void RemoveDevice()
     {
-        if (pairing == null || SelectedPhone is not { } phone ||
-            MessageBox.Show(this, $"Remove access for {phone.Name}? It will lose access to text, keyboard and mouse input.",
+        if (pairing == null || SelectedDevice is not { } device ||
+            MessageBox.Show(this, $"Remove access for {device.Name}? It will lose access to text, keyboard and mouse input.",
                 "Yariu", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try
         {
-            pairing.ForgetPhone(phone.Id);
-            UpdatePhones();
+            pairing.ForgetPhone(device.Id);
+            UpdateDevices();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

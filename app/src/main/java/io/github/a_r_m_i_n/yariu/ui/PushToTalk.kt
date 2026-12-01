@@ -13,8 +13,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -22,13 +25,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +54,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
@@ -62,17 +66,24 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.a_r_m_i_n.yariu.Dictation
 import io.github.a_r_m_i_n.yariu.Dictation.ReleaseAction
@@ -182,6 +193,54 @@ internal fun Transcript(
 }
 
 @Composable
+private fun WindowsInputButtons(
+    modifier: Modifier,
+    keyboardInFront: Boolean,
+    keyboardEnabled: Boolean,
+    trackpadEnabled: Boolean,
+    onOpenKeyboard: () -> Unit,
+    onOpenTrackpad: () -> Unit,
+) {
+    BoxWithConstraints(modifier.widthIn(max = 116.dp).fillMaxWidth()) {
+        val frontSize = maxWidth.coerceAtMost(84.dp)
+        val keyboardSlotSize = frontSize * (72f / 84f)
+        val backSize = keyboardSlotSize * 0.9f
+        val frontIconSize = frontSize * (48f / 84f)
+        val backIconSize = backSize / 2f
+        val keyboardSize = if (keyboardInFront) frontSize else backSize
+        val trackpadSize = if (keyboardInFront) backSize else frontSize
+
+        // Offsets keep the button centers in the original positions when their sizes change.
+        fun buttonPlacement(alignment: Alignment, size: Dp, centerOffset: Dp, inFront: Boolean): Modifier = Modifier
+            .align(alignment)
+            .offset(x = centerOffset, y = -centerOffset)
+            .size(size)
+            .zIndex(if (inFront) 1f else 0f)
+
+        WindowsKeyButton(
+            icon = Icons.Filled.Keyboard,
+            label = stringResource(R.string.sync_keyboard),
+            enabled = keyboardEnabled,
+            onClick = onOpenKeyboard,
+            modifier = buttonPlacement(
+                Alignment.TopEnd, keyboardSize, (keyboardSize - keyboardSlotSize) / 2f, keyboardInFront,
+            ),
+            iconModifier = Modifier.size(if (keyboardInFront) frontIconSize else backIconSize),
+        )
+        WindowsKeyButton(
+            icon = Icons.Filled.Mouse,
+            label = stringResource(R.string.trackpad_title),
+            enabled = trackpadEnabled,
+            onClick = onOpenTrackpad,
+            modifier = buttonPlacement(
+                Alignment.BottomStart, trackpadSize, (frontSize - trackpadSize) / 2f, !keyboardInFront,
+            ),
+            iconModifier = Modifier.size(if (keyboardInFront) backIconSize else frontIconSize),
+        )
+    }
+}
+
+@Composable
 internal fun PushToTalk(
     dictation: Dictation.State,
     onToggle: () -> Unit,
@@ -194,6 +253,8 @@ internal fun PushToTalk(
     manualWindowsInputSending: Boolean = false,
     onWindowsKey: (KeyStroke) -> Unit = {},
     onOpenTrackpad: () -> Unit = {},
+    windowsKeyboardInFront: Boolean = false,
+    onChangeWindowsKeyboardInFront: (Boolean) -> Unit = {},
     windowsKeyFavorites: List<WindowsKeyFavorite> = emptyList(),
     showWindowsKeyFavorites: Boolean = true,
     onChangeWindowsKeyFavorites: ((List<WindowsKeyFavorite>) -> List<WindowsKeyFavorite>) -> Unit = {},
@@ -212,6 +273,7 @@ internal fun PushToTalk(
             else dictation.deliveryError?.message(LocalContext.current) ?: stringResource(dictation.kind.message())
         else -> null
     }
+    val actionLabels = listOf(R.string.push_to_talk, R.string.mic_stop, R.string.overlay_retry)
     val actionText = stringResource(action)
     val toggle by rememberUpdatedState(onToggle)
     val hold by rememberUpdatedState(onHold)
@@ -225,7 +287,6 @@ internal fun PushToTalk(
     val undo = windowsUndo.takeIf { syncEnabled && !listening && !finishing && !manualWindowsInputSending }
     var confirmUndo by remember(undo) { mutableStateOf(false) }
     var keyboardOpen by remember(syncEnabled, listening, finishing) { mutableStateOf(false) }
-    val openKeyboard = { keyboardOpen = true }
     val ringLevel by animateFloatAsState(
         targetValue = if (listening) ((level - 0.5f) * 2f).coerceIn(0f, 1f) else 0f,
         animationSpec = tween(80),
@@ -233,56 +294,25 @@ internal fun PushToTalk(
     )
     val colors = MaterialTheme.colorScheme
     val micSize = 132.dp
-    val controlRowHeight = micSize + 28.dp
+    val controlRowHeight = micSize + 20.dp
+    val micTopInset = (controlRowHeight - micSize) / 2
+    val sidePadding = 16.dp
     val sideButtonMaxSize = 96.dp
     val sideButtonSize = Modifier.widthIn(max = sideButtonMaxSize).aspectRatio(1f)
     val undoSize = 48.dp
-    val undoGap = 8.dp
-    // Reserve room above the controls so the Enter and microphone buttons keep their alignment.
-    val undoOverhang = if (syncEnabled) undoSize + undoGap - (controlRowHeight - sideButtonMaxSize) / 2 else 0.dp
+    val showFavorites = syncEnabled && showWindowsKeyFavorites
+    val bodyMedium = MaterialTheme.typography.bodyMedium
+    val statusStyle = if (showFavorites) bodyMedium.copy(lineHeight = 16.sp) else bodyMedium
+    val statusHeight = with(LocalDensity.current) { statusStyle.lineHeight.toDp() * 2 }
+    // The status fits above the microphone without changing the controls' height during dictation.
+    val controlsTop = if (showFavorites) (statusHeight + 3.dp - micTopInset).coerceAtLeast(0.dp) else 0.dp
 
-    Column(
-        modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (status != null) {
-            Text(
-                status,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center,
-            )
-        }
-        if (syncEnabled && showWindowsKeyFavorites) {
-            WindowsFavoritesBar(
-                favorites = windowsKeyFavorites,
-                enabled = !listening && !finishing,
-                sending = manualWindowsInputSending,
-                onKey = onWindowsKey,
-                onOpenKeyboard = openKeyboard,
-                onRemove = { stroke -> onChangeWindowsKeyFavorites { favorites -> favorites.filterNot { it.stroke == stroke } } },
-                onChangeDisplay = { stroke, showSymbols ->
-                    onChangeWindowsKeyFavorites { favorites ->
-                        favorites.map { if (it.stroke == stroke) it.copy(showSymbols = showSymbols) else it }
-                    }
-                },
-                onMove = { stroke, offset ->
-                    onChangeWindowsKeyFavorites { favorites ->
-                        val index = favorites.indexOfFirst { it.stroke == stroke }
-                        val destination = index + offset
-                        if (index >= 0 && destination in favorites.indices) {
-                            favorites.toMutableList().apply {
-                                val favorite = removeAt(index)
-                                add(destination, favorite)
-                            }
-                        } else favorites
-                    }
-                },
-            )
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f).padding(top = undoOverhang), contentAlignment = Alignment.Center) {
+    @Composable fun Controls() {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f).padding(start = sidePadding, top = controlsTop), contentAlignment = Alignment.Center) {
                 if (listening) {
                     FilledTonalIconButton(
                         onClick = onDiscard,
@@ -299,36 +329,25 @@ internal fun PushToTalk(
                         )
                     }
                 } else if (syncEnabled) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (!showWindowsKeyFavorites) {
-                            WindowsKeyButton(
-                                icon = Icons.Filled.Keyboard,
-                                label = stringResource(R.string.sync_keyboard),
-                                enabled = !finishing,
-                                onClick = openKeyboard,
-                                modifier = Modifier.size(64.dp),
-                                iconModifier = Modifier.size(32.dp),
-                            )
-                        }
-                        WindowsKeyButton(
-                            icon = Icons.Filled.Mouse,
-                            label = stringResource(R.string.trackpad_title),
-                            enabled = !finishing && !manualWindowsInputSending,
-                            onClick = {
-                                Dictation.clearWindowsUndo()
-                                onOpenTrackpad()
-                            },
-                            modifier = if (showWindowsKeyFavorites) sideButtonSize else Modifier.size(64.dp),
-                            iconModifier = Modifier.size(32.dp),
-                        )
-                    }
+                    WindowsInputButtons(
+                        modifier = Modifier.height(micSize),
+                        keyboardInFront = windowsKeyboardInFront,
+                        keyboardEnabled = !finishing,
+                        trackpadEnabled = !finishing && !manualWindowsInputSending,
+                        onOpenKeyboard = {
+                            onChangeWindowsKeyboardInFront(true)
+                            keyboardOpen = true
+                        },
+                        onOpenTrackpad = {
+                            onChangeWindowsKeyboardInFront(false)
+                            Dictation.clearWindowsUndo()
+                            onOpenTrackpad()
+                        },
+                    )
                 }
             }
             Box(
-                Modifier.padding(top = undoOverhang).size(controlRowHeight).onGloballyPositioned {
+                Modifier.padding(top = controlsTop).size(controlRowHeight).onGloballyPositioned {
                     discardBoundary = it.positionInRoot().x
                     enterBoundary = discardBoundary + it.size.width
                 }.drawBehind {
@@ -425,38 +444,115 @@ internal fun PushToTalk(
                     Modifier.weight(1f).align(Alignment.Top),
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    val enterSize = maxWidth.coerceAtMost(sideButtonMaxSize)
-                    val enterTop = undoOverhang + (controlRowHeight - enterSize) / 2
-                    Column(
-                        modifier = Modifier.padding(top = enterTop - undoSize - undoGap),
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(undoGap),
-                    ) {
-                        if (undo != null) {
-                            FilledTonalIconButton(
-                                onClick = { confirmUndo = true },
-                                modifier = Modifier.size(undoSize),
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.Undo,
-                                    contentDescription = stringResource(R.string.sync_undo_title),
-                                )
-                            }
-                        } else {
-                            Spacer(Modifier.size(undoSize))
+                    val enterSize = (maxWidth - sidePadding).coerceIn(0.dp, sideButtonMaxSize)
+                    val enterTop = controlsTop + (controlRowHeight - enterSize) / 2
+                    WindowsEnterButton(
+                        !finishing && !manualWindowsInputSending, onWindowsKey,
+                        modifier = Modifier.padding(top = enterTop, end = sidePadding).then(sideButtonSize),
+                        onFinishRecording = onFinishWithEnter.takeIf { listening },
+                    )
+                    if (undo != null) {
+                        // Center Undo over Enter's right edge where space allows.
+                        val undoWidth = undoSize.coerceAtMost(maxWidth)
+                        val enterCenter = if (LocalLayoutDirection.current == LayoutDirection.Ltr) {
+                            -sidePadding / 2
+                        } else sidePadding / 2
+                        val roomToRight = ((maxWidth - undoWidth) / 2 - 4.dp).coerceAtLeast(0.dp)
+                        FilledTonalIconButton(
+                            onClick = { confirmUndo = true },
+                            modifier = Modifier
+                                .absoluteOffset(x = (enterCenter + enterSize / 2).coerceAtMost(roomToRight))
+                                .padding(top = controlsTop + micTopInset)
+                                .size(undoSize),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Replay,
+                                contentDescription = stringResource(R.string.sync_undo_title),
+                            )
                         }
-                        WindowsEnterButton(
-                            !finishing && !manualWindowsInputSending, onWindowsKey,
-                            modifier = sideButtonSize,
-                            onFinishRecording = onFinishWithEnter.takeIf { listening },
-                        )
                     }
                 }
             } else {
                 Spacer(Modifier.weight(1f))
             }
         }
-        Text(actionText, style = MaterialTheme.typography.titleMedium)
+    }
+
+    Column(
+        modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (showFavorites) {
+            WindowsFavoritesBar(
+                favorites = windowsKeyFavorites,
+                enabled = !listening && !finishing,
+                sending = manualWindowsInputSending,
+                onKey = onWindowsKey,
+                onRemove = { stroke -> onChangeWindowsKeyFavorites { favorites -> favorites.filterNot { it.stroke == stroke } } },
+                onChangeDisplay = { stroke, showSymbols ->
+                    onChangeWindowsKeyFavorites { favorites ->
+                        favorites.map { if (it.stroke == stroke) it.copy(showSymbols = showSymbols) else it }
+                    }
+                },
+                onChangePadding = { stroke, paddingDp ->
+                    onChangeWindowsKeyFavorites { favorites ->
+                        favorites.map { if (it.stroke == stroke) it.copy(horizontalPaddingDp = paddingDp) else it }
+                    }
+                },
+                onMove = { stroke, offset ->
+                    onChangeWindowsKeyFavorites { favorites ->
+                        val index = favorites.indexOfFirst { it.stroke == stroke }
+                        val destination = index + offset
+                        if (index >= 0 && destination in favorites.indices) {
+                            favorites.toMutableList().apply {
+                                val favorite = removeAt(index)
+                                add(destination, favorite)
+                            }
+                        } else favorites
+                    }
+                },
+            )
+        } else if (status != null) {
+            Text(
+                status,
+                modifier = Modifier.padding(horizontal = 16.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                style = statusStyle,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Box(contentAlignment = Alignment.TopCenter) {
+            Controls()
+            if (showFavorites && status != null) {
+                Box(
+                    Modifier.padding(horizontal = 16.dp)
+                        .fillMaxWidth()
+                        .height(statusHeight)
+                        .verticalScroll(rememberScrollState()),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    Text(
+                        status,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        style = statusStyle,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+        Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.TopCenter) {
+            // Measure every label so a wrapped translation cannot move the favorites bar either.
+            for (label in actionLabels) {
+                Text(
+                    stringResource(label),
+                    modifier = if (label == action) Modifier
+                    else Modifier.alpha(0f).semantics { hideFromAccessibility() },
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
     }
     if (keyboardOpen) {
         WindowsKeyboard(

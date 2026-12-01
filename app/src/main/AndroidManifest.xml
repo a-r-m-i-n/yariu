@@ -37,6 +37,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.PairingScannerActivity"
+            android:exported="false"
+            android:theme="@style/zxing_CaptureTheme" />
+
         <service
             android:name=".MicService"
             android:exported="false"

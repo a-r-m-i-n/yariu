@@ -212,15 +212,19 @@ fun Home(
             },
         ) { padding ->
             BoxWithConstraints(
-                Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+                Modifier.fillMaxSize().padding(padding),
             ) {
                 // On short screens the page scrolls, so the transcript's actions stay reachable.
                 val showFavorites = settings.syncTranscript && settings.showWindowsKeyFavorites
-                val scrollThreshold = if (showFavorites) 536.dp else 480.dp
+                val scrollThreshold = if (showFavorites) 576.dp else 480.dp
                 val scrollPage = maxHeight < scrollThreshold * LocalDensity.current.fontScale.coerceAtLeast(1f)
-                Column(if (scrollPage) Modifier.verticalScroll(rememberScrollState()) else Modifier.fillMaxHeight()) {
+                Column(
+                    modifier = if (scrollPage) Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
+                    else Modifier.fillMaxHeight(),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
                     val spaceAboveMic = if (scrollPage) Modifier else Modifier.weight(1f)
-                    Column(spaceAboveMic.fillMaxWidth().padding(bottom = 8.dp)) {
+                    Column(spaceAboveMic.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
                         MainSwitch(
                             label = R.string.sync_transcript,
                             settingsLabel = R.string.sync_settings,
@@ -252,12 +256,16 @@ fun Home(
                         onHold = actions.holdDictation,
                         onDiscard = actions.discardDictation,
                         onFinishWithEnter = actions.finishDictationWithEnter,
-                        modifier = Modifier.padding(bottom = 16.dp),
+                        modifier = Modifier.padding(bottom = 8.dp),
                         syncError = syncError,
                         syncEnabled = settings.syncTranscript,
                         manualWindowsInputSending = manualWindowsInputSending,
                         onWindowsKey = actions.pressWindowsKey,
                         onOpenTrackpad = { open(Page.TRACKPAD) },
+                        windowsKeyboardInFront = settings.windowsKeyboardInFront,
+                        onChangeWindowsKeyboardInFront = { inFront ->
+                            set { it.copy(windowsKeyboardInFront = inFront) }
+                        },
                         windowsKeyFavorites = settings.windowsKeyFavorites,
                         showWindowsKeyFavorites = settings.showWindowsKeyFavorites,
                         onChangeWindowsKeyFavorites = { change ->

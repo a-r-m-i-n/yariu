@@ -26,12 +26,12 @@ internal sealed class Tray : ApplicationContext
         menu = new ContextMenuStrip();
         var status = new ToolStripMenuItem { Enabled = false };
         menu.Items.Add(status);
-        var pair = new ToolStripMenuItem("Pair Android phone…", null, (_, _) =>
+        var pair = new ToolStripMenuItem("Pair Device…", null, (_, _) =>
         {
             ShowDevices();
             window.ShowPairing();
         });
-        menu.Items.Add("Allowed phones…", null, (_, _) => ShowDevices());
+        menu.Items.Add("Allowed devices…", null, (_, _) => ShowDevices());
         menu.Items.Add(pair);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit Yariu", null, (_, _) => ExitYariu());
@@ -41,9 +41,9 @@ internal sealed class Tray : ApplicationContext
             status.Text = pairing?.Phones.Length switch
             {
                 null => "Receiver unavailable",
-                0 => "No phone paired",
-                1 => "1 phone paired",
-                int count => $"{count} phones paired",
+                0 => "No device paired",
+                1 => "1 device paired",
+                int count => $"{count} devices paired",
             };
         };
         icon = new NotifyIcon
@@ -57,10 +57,18 @@ internal sealed class Tray : ApplicationContext
 
     public void ShowIcon() => icon.Visible = true;
 
+    public async Task ConfigureFirewallOnStartupAsync()
+    {
+        string? warning = await window.ConfigureFirewallAsync();
+        if (warning is not null)
+            icon.ShowBalloonTip(5000, "Yariu · Windows Defender Firewall", warning, ToolTipIcon.Warning);
+    }
+
     public void ReceiverReady(Pairing activePairing, X509Certificate2 identity, int port)
     {
         pairing = activePairing;
         window.ReceiverReady(activePairing, identity, port);
+        if (activePairing.Phones.Length == 0) ShowDevices();
     }
 
     public void StartupFailed(string message)

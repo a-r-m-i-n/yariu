@@ -79,7 +79,7 @@ A failed run can be rerun from Actions; it replaces the draft's Android files.
 ### Attach the Windows download
 
 Use the **Windows** workflow artifact from the same commit as the release tag, or build that commit
-with [`windows/build.ps1`](windows/build.ps1). ZIP the contents of `windows/build/publish/yariu-win-x64/`
+with [`windows/build.ps1 -PublishOnly`](windows/build.ps1). ZIP the contents of `windows/build/publish/yariu-win-x64/`
 as `Yariu-Windows-x64-v<version>.zip` and attach it to the draft before publishing. Include the
 entire self-contained output, including `Yariu.exe` and `licenses/`. The build currently produces
 an unsigned Windows executable. To publish an Authenticode-signed build, sign `Yariu.exe` with the

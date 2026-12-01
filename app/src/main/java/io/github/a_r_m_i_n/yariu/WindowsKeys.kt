@@ -2,7 +2,16 @@ package io.github.a_r_m_i_n.yariu
 
 import java.util.Locale
 
-data class WindowsKeyFavorite(val stroke: WindowsSync.KeyStroke, val showSymbols: Boolean = false)
+data class WindowsKeyFavorite(
+    val stroke: WindowsSync.KeyStroke,
+    val showSymbols: Boolean = false,
+    val horizontalPaddingDp: Int = DEFAULT_HORIZONTAL_PADDING_DP,
+) {
+    companion object {
+        const val DEFAULT_HORIZONTAL_PADDING_DP = 12
+        val HORIZONTAL_PADDING_RANGE = 4..64
+    }
+}
 
 enum class WindowsKey(val label: String) {
     ESCAPE("Esc"),
@@ -12,6 +21,7 @@ enum class WindowsKey(val label: String) {
     GRAVE("`"),
     DIGIT1("1"), DIGIT2("2"), DIGIT3("3"), DIGIT4("4"), DIGIT5("5"),
     DIGIT6("6"), DIGIT7("7"), DIGIT8("8"), DIGIT9("9"), DIGIT0("0"),
+    NUMPAD_ADD("+"), NUMPAD_SUBTRACT("−"), NUMPAD_MULTIPLY("×"), NUMPAD_DIVIDE("÷"), NUMPAD_DECIMAL("."),
     MINUS("-"), EQUALS("="), BACKSPACE("⌫"),
     TAB("Tab"), Q("Q"), W("W"), E("E"), R("R"), T("T"), Y("Y"), U("U"), I("I"), O("O"), P("P"),
     LEFT_BRACKET("["), RIGHT_BRACKET("]"), BACKSLASH("\\"),

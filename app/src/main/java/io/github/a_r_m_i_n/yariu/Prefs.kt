@@ -73,6 +73,7 @@ data class Settings(
     val windowsKeyFavorites: List<WindowsKeyFavorite> =
         listOf(WindowsKey.TAB, WindowsKey.ESCAPE, WindowsKey.BACKSPACE).map { WindowsKeyFavorite(WindowsSync.KeyStroke(it)) },
     val showWindowsKeyFavorites: Boolean = true,
+    val windowsKeyboardInFront: Boolean = false,
 )
 
 /** App settings in SharedPreferences, mirrored in a StateFlow every screen and service reads. */
@@ -144,11 +145,12 @@ object Prefs {
             .putInt("transcriptHistoryLimit", next.transcriptHistoryLimit)
             .putString("windowsKeyFavorites", next.windowsKeyFavorites.joinToString(",") { favorite ->
                 val display = if (favorite.showSymbols) "symbols" else "names"
-                "${favorite.stroke.token}:$display"
+                "${favorite.stroke.token}:$display:${favorite.horizontalPaddingDp}"
             })
             .remove("showFavoriteKeySymbols")
             .remove("showWindowsKeyboardButton")
             .putBoolean("showWindowsKeyFavorites", next.showWindowsKeyFavorites)
+            .putBoolean("windowsKeyboardInFront", next.windowsKeyboardInFront)
         if (limited != history) editor.putHistory(limited)
         editor.apply()
         _transcriptHistory.value = limited
@@ -176,13 +178,17 @@ object Prefs {
         // Older favorites only stored the stroke and shared one display preference.
         val legacySymbols = sp.getBoolean("showFavoriteKeySymbols", false)
         val favorites = sp.getString("windowsKeyFavorites", null)?.split(',')?.mapNotNull { entry ->
-            val stroke = WindowsSync.KeyStroke.fromToken(entry.substringBefore(':')) ?: return@mapNotNull null
-            val showSymbols = when (entry.substringAfter(':', "")) {
+            val fields = entry.split(':', limit = 3)
+            val stroke = WindowsSync.KeyStroke.fromToken(fields.first()) ?: return@mapNotNull null
+            val showSymbols = when (fields.getOrNull(1)) {
                 "symbols" -> true
                 "names" -> false
                 else -> legacySymbols
             }
-            WindowsKeyFavorite(stroke, showSymbols)
+            val horizontalPaddingDp = fields.getOrNull(2)?.toIntOrNull()
+                ?.coerceIn(WindowsKeyFavorite.HORIZONTAL_PADDING_RANGE)
+                ?: WindowsKeyFavorite.DEFAULT_HORIZONTAL_PADDING_DP
+            WindowsKeyFavorite(stroke, showSymbols, horizontalPaddingDp)
         }?.distinctBy { it.stroke } ?: d.windowsKeyFavorites.map { it.copy(showSymbols = legacySymbols) }
         return Settings(
             output = enumOr(sp.getString("output", null), d.output),
@@ -213,6 +219,7 @@ object Prefs {
             transcriptHistoryLimit = sp.getInt("transcriptHistoryLimit", d.transcriptHistoryLimit).coerceIn(TRANSCRIPT_HISTORY_LIMIT),
             windowsKeyFavorites = favorites,
             showWindowsKeyFavorites = sp.getBoolean("showWindowsKeyFavorites", d.showWindowsKeyFavorites),
+            windowsKeyboardInFront = sp.getBoolean("windowsKeyboardInFront", d.windowsKeyboardInFront),
         )
     }
 

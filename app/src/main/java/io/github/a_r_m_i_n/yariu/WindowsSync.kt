@@ -141,8 +141,15 @@ object WindowsSync {
         val name: String,
         val fingerprint: String,
         val secret: String,
-        val mode: Mode,
+        val preferredMode: Mode? = null,
     ) {
+        val mode: Mode
+            get() = preferredMode ?: when {
+                supports(Mode.AUTO) -> Mode.AUTO
+                network != null -> Mode.NETWORK
+                else -> Mode.BLUETOOTH
+            }
+
         fun supports(mode: Mode) = when (mode) {
             Mode.NETWORK -> network != null
             Mode.BLUETOOTH -> bluetooth != null
@@ -180,7 +187,8 @@ object WindowsSync {
                 val items = saved.getJSONArray("items")
                 val list = (0 until items.length()).mapNotNull { index ->
                     val item = items.getJSONObject(index)
-                    readReceiver(item.getString("record"), item.optString("transport"))
+                    // The old "transport" field also stored implicit defaults.
+                    readReceiver(item.getString("record"), item.optString("preferredTransport"))
                 }
                 updateReceivers(list, saved.optString("active"))
             } catch (_: JSONException) {
@@ -188,23 +196,24 @@ object WindowsSync {
             }
             return
         }
-        val legacy = readReceiver(preferences.getString("receiver", null), preferences.getString("transport", null))
+        val legacy = preferences.getString("receiver", null)?.let(::parse)
         if (legacy != null) saveReceivers(listOf(legacy), legacy.fingerprint)
     }
 
     private fun readReceiver(record: String?, transport: String?): Receiver? {
         val saved = record?.let(::parse) ?: return null
         val mode = Mode.entries.firstOrNull { it.name == transport && saved.supports(it) }
-        return if (mode == null) saved else saved.copy(mode = mode)
+        return saved.copy(preferredMode = mode)
     }
 
-    internal fun isBluetoothOffer(qr: String): Boolean = parse(qr)?.mode == Mode.BLUETOOTH
+    internal fun isBluetoothOffer(qr: String): Boolean = parse(qr)?.bluetooth != null
 
     /** A failed or cancelled attempt leaves all existing Android pairings in place. */
     suspend fun pair(qr: String): Dictation.ErrorKind? {
         val offer = parse(qr) ?: return Dictation.ErrorKind.WINDOWS_INVALID_QR
         val previous = receivers.firstOrNull { it.fingerprint == offer.fingerprint }
-        val reply = request(offer, routes(offer).first(), "pair", ByteArray(0), previous?.secret)
+        val transport = if (offer.bluetooth != null) Transport.BLUETOOTH else Transport.NETWORK
+        val reply = request(offer, Route(transport), "pair", ByteArray(0), previous?.secret)
         if (reply.error != null) return reply.error
         if (reply.code == 403) return Dictation.ErrorKind.WINDOWS_INVALID_QR
         val token = reply.token?.takeIf(secretFormat::matches) ?: return Dictation.ErrorKind.WINDOWS_FAILED
@@ -212,7 +221,7 @@ object WindowsSync {
             network = offer.network ?: previous?.network,
             bluetooth = offer.bluetooth ?: previous?.bluetooth,
             secret = token,
-            mode = previous?.mode ?: offer.mode,
+            preferredMode = previous?.preferredMode,
         )
         if (updated == previous) return null
         val activeId = if (receivers.isEmpty()) updated.fingerprint else _targets.value.activeId
@@ -230,7 +239,8 @@ object WindowsSync {
     internal fun selectMode(id: String, mode: Mode) {
         val pc = receiver?.takeIf { it.fingerprint == id } ?: return
         if (mode == pc.mode || !pc.supports(mode)) return
-        saveReceivers(receivers.map { if (it === pc) pc.copy(mode = mode) else it }, id)
+        val updated = pc.copy(preferredMode = mode.takeUnless { it == Mode.AUTO })
+        saveReceivers(receivers.map { if (it === pc) updated else it }, id)
     }
 
     private fun encodeReceiver(pc: Receiver): String =
@@ -250,7 +260,7 @@ object WindowsSync {
     private fun saveReceivers(list: List<Receiver>, activeId: String?) {
         val items = JSONArray()
         list.forEach { pc ->
-            items.put(JSONObject().put("record", encodeReceiver(pc)).put("transport", pc.mode.name))
+            items.put(JSONObject().put("record", encodeReceiver(pc)).put("preferredTransport", pc.preferredMode?.name))
         }
         val saved = JSONObject().put("items", items).put("active", activeId)
         preferences.edit().putString("receivers", saved.toString()).remove("receiver").remove("transport").apply()
@@ -497,8 +507,7 @@ object WindowsSync {
         val name = uri.getQueryParameter("name")?.takeIf { it.isNotBlank() && it.length <= 64 } ?: return null
         val pin = uri.getQueryParameter("pin")?.takeIf(fingerprintFormat::matches) ?: return null
         val code = uri.getQueryParameter("code")?.takeIf(secretFormat::matches) ?: return null
-        val mode = if (bluetooth != null) Mode.BLUETOOTH else Mode.NETWORK
-        return Receiver(network, bluetooth, name, pin, code, mode)
+        return Receiver(network, bluetooth, name, pin, code)
     }
 
     private class Reply(

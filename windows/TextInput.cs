@@ -19,6 +19,7 @@ internal static class TextInput
     private const ushort UpKey = 0x26;
     private const ushort RightKey = 0x27;
     private const ushort DownKey = 0x28;
+    private const ushort NumpadDivideKey = 0x6F;
     private const ushort PasteKey = 0x56; // V
     private const ushort UndoKey = 0x5A; // Z
     private const uint MenuOrMoveLoop = 0x001E;
@@ -39,6 +40,8 @@ internal static class TextInput
         ["page_up"] = 0x21, ["page_down"] = 0x22, ["end"] = 0x23, ["home"] = 0x24,
         ["left"] = LeftKey, ["up"] = UpKey, ["right"] = RightKey, ["down"] = DownKey,
         ["print_screen"] = 0x2C, ["insert"] = 0x2D, ["delete"] = 0x2E, ["menu"] = 0x5D,
+        ["numpad_multiply"] = 0x6A, ["numpad_add"] = 0x6B, ["numpad_subtract"] = 0x6D,
+        ["numpad_decimal"] = 0x6E, ["numpad_divide"] = NumpadDivideKey,
         ["scroll_lock"] = 0x91,
         // OEM virtual keys use the active Windows keyboard layout.
         ["semicolon"] = 0xBA, ["equals"] = 0xBB, ["comma"] = 0xBC, ["minus"] = 0xBD,
@@ -221,7 +224,7 @@ internal static class TextInput
 
     private static Input VirtualKey(ushort key, uint flags = 0)
     {
-        if (key is (>= 0x21 and <= 0x28) or 0x2C or 0x2D or 0x2E or WindowsKey or 0x5D)
+        if (key is (>= 0x21 and <= 0x28) or 0x2C or 0x2D or 0x2E or WindowsKey or 0x5D or NumpadDivideKey)
             flags |= ExtendedKey;
         return new Input
         {

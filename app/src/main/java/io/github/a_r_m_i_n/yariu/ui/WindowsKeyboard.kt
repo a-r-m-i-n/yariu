@@ -1,6 +1,7 @@
 package io.github.a_r_m_i_n.yariu.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -9,12 +10,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,15 +25,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -38,10 +44,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -57,6 +67,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -70,6 +81,8 @@ import io.github.a_r_m_i_n.yariu.WindowsModifier
 import io.github.a_r_m_i_n.yariu.WindowsSync.DeliveryError
 import io.github.a_r_m_i_n.yariu.WindowsSync.KeyStroke
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 private val keycapShape = RoundedCornerShape(8.dp)
 private const val BACKSPACE_REPEAT_INTERVAL_MS = 100L
@@ -80,17 +93,46 @@ private val enterCombinations = listOf(
     KeyStroke.SHIFT_CTRL_ENTER to Res.string.sync_shift_ctrl_enter,
 )
 
-private val keyboardRows = listOf(
-    listOf(ESCAPE, F1, F2, F3, F4, F5, F6, PRINT_SCREEN),
-    listOf(TAB, F7, F8, F9, F10, F11, F12, SCROLL_LOCK, PAUSE),
-    listOf(DIGIT1, DIGIT2, DIGIT3, DIGIT4, DIGIT5, DIGIT6, DIGIT7, DIGIT8, DIGIT9, DIGIT0),
-    listOf(Q, W, E, R, T, Y, U, I, O, P),
-    listOf(A, S, D, F, G, H, J, K, L, ENTER),
-    listOf(Z, X, C, V, B, N, M, COMMA, PERIOD, BACKSPACE),
-    listOf(GRAVE, MINUS, EQUALS, LEFT_BRACKET, RIGHT_BRACKET, BACKSLASH, SEMICOLON, APOSTROPHE, SLASH, ISO),
-    listOf(CAPS_LOCK, SPACE, MENU, LEFT, UP, DOWN, RIGHT),
-    listOf(INSERT, DELETE, HOME, END, PAGE_UP, PAGE_DOWN),
-)
+private enum class KeyboardPage(val label: Int, val rows: List<List<WindowsKey>>, val largeLabels: Boolean = false) {
+    LETTERS(
+        Res.string.sync_key_page_letters,
+        listOf(
+            listOf(Q, W, E, R, T, Y, U, I, O, P),
+            listOf(A, S, D, F, G, H, J, K, L),
+            listOf(Z, X, C, V, B, N, M),
+            listOf(ESCAPE, TAB, SPACE, BACKSPACE, ENTER),
+        ),
+    ),
+    NUMBERS(
+        Res.string.sync_key_page_numbers,
+        listOf(
+            listOf(DIGIT7, DIGIT8, DIGIT9, NUMPAD_DIVIDE),
+            listOf(DIGIT4, DIGIT5, DIGIT6, NUMPAD_MULTIPLY),
+            listOf(DIGIT1, DIGIT2, DIGIT3, NUMPAD_SUBTRACT),
+            listOf(DIGIT0, NUMPAD_DECIMAL, NUMPAD_ADD),
+        ),
+        largeLabels = true,
+    ),
+    SYMBOLS(
+        Res.string.sync_key_page_symbols,
+        listOf(
+            listOf(GRAVE, MINUS, EQUALS, BACKSLASH),
+            listOf(LEFT_BRACKET, RIGHT_BRACKET, SEMICOLON, APOSTROPHE),
+            listOf(COMMA, PERIOD, SLASH, ISO),
+        ),
+        largeLabels = true,
+    ),
+    MORE(
+        Res.string.sync_key_page_more,
+        listOf(
+            listOf(F1, F2, F3, F4, F5, F6),
+            listOf(F7, F8, F9, F10, F11, F12),
+            listOf(PRINT_SCREEN, SCROLL_LOCK, PAUSE, MENU, INSERT, DELETE),
+            listOf(CAPS_LOCK, HOME, END, PAGE_UP, PAGE_DOWN),
+            listOf(LEFT, UP, DOWN, RIGHT),
+        ),
+    ),
+}
 
 @Composable
 internal fun WindowsFavoritesBar(
@@ -98,45 +140,101 @@ internal fun WindowsFavoritesBar(
     enabled: Boolean,
     sending: Boolean,
     onKey: (KeyStroke) -> Unit,
-    onOpenKeyboard: () -> Unit,
     onRemove: (KeyStroke) -> Unit,
     onChangeDisplay: (KeyStroke, Boolean) -> Unit,
+    onChangePadding: (KeyStroke, Int) -> Unit,
     onMove: (KeyStroke, Int) -> Unit,
 ) {
     val label = stringResource(Res.string.sync_key_favorites)
+    val scrollState = rememberScrollState()
+    var scrollPositionInitialized by rememberSaveable { mutableStateOf(false) }
+    var paddingDraft by remember { mutableStateOf<WindowsKeyFavorite?>(null) }
+    val draft = paddingDraft
+
+    LaunchedEffect(scrollState) {
+        if (!scrollPositionInitialized) {
+            val maxScroll = snapshotFlow { scrollState.maxValue }.first { it != Int.MAX_VALUE }
+            scrollState.scrollTo(maxScroll / 2)
+            scrollPositionInitialized = true
+        }
+    }
+
     Row(
-        Modifier.fillMaxWidth().semantics { paneTitle = label },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .heightIn(min = 48.dp)
+            .drawWithContent {
+                if (scrollPositionInitialized || scrollState.maxValue == 0) drawContent()
+            }
+            .horizontalScroll(scrollState)
+            .semantics { paneTitle = label },
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WindowsKeyButton(
-            icon = Icons.Filled.Keyboard,
-            label = stringResource(Res.string.sync_keyboard),
-            enabled = enabled,
-            onClick = onOpenKeyboard,
-            modifier = Modifier.size(48.dp),
-        )
-        Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (favorites.isEmpty()) {
-                Text(
-                    stringResource(Res.string.sync_key_favorites_empty),
-                    style = MaterialTheme.typography.bodySmall,
+        if (favorites.isEmpty()) {
+            Text(
+                stringResource(Res.string.sync_key_favorites_empty),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        favorites.forEachIndexed { index, favorite ->
+            key(favorite.stroke) {
+                WindowsFavorite(
+                    favorite = if (draft?.stroke == favorite.stroke) draft else favorite,
+                    enabled = enabled && !sending,
+                    onKey = onKey,
+                    onRemove = onRemove,
+                    onChangeDisplay = onChangeDisplay,
+                    onEditPadding = { paddingDraft = favorite },
+                    onMove = onMove,
+                    canMoveEarlier = index > 0,
+                    canMoveLater = index < favorites.lastIndex,
                 )
-            }
-            favorites.forEachIndexed { index, favorite ->
-                key(favorite.stroke) {
-                    WindowsFavorite(
-                        favorite, enabled && !sending, onKey, onRemove, onChangeDisplay, onMove,
-                        canMoveEarlier = index > 0, canMoveLater = index < favorites.lastIndex,
-                    )
-                }
             }
         }
     }
+    if (draft != null) {
+        WindowsFavoritePaddingDialog(
+            paddingDp = draft.horizontalPaddingDp,
+            onChange = { paddingDraft = draft.copy(horizontalPaddingDp = it) },
+            onDismiss = { paddingDraft = null },
+            onConfirm = {
+                onChangePadding(draft.stroke, draft.horizontalPaddingDp)
+                paddingDraft = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun WindowsFavoritePaddingDialog(
+    paddingDp: Int,
+    onChange: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.sync_key_favorite_padding)) },
+        text = {
+            Stepped(
+                value = paddingDp,
+                range = WindowsKeyFavorite.HORIZONTAL_PADDING_RANGE,
+                step = 4,
+                label = stringResource(Res.string.sync_key_favorite_padding_value, paddingDp),
+                onChange = onChange,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(stringResource(Res.string.done)) }
+        },
+        dismissButton = {
+            TextButton(onClick = { onChange(WindowsKeyFavorite.DEFAULT_HORIZONTAL_PADDING_DP) }) {
+                Text(stringResource(Res.string.sync_key_favorite_padding_reset))
+            }
+        },
+    )
 }
 
 @Composable
@@ -146,61 +244,25 @@ private fun WindowsFavorite(
     onKey: (KeyStroke) -> Unit,
     onRemove: (KeyStroke) -> Unit,
     onChangeDisplay: (KeyStroke, Boolean) -> Unit,
+    onEditPadding: () -> Unit,
     onMove: (KeyStroke, Int) -> Unit,
     canMoveEarlier: Boolean,
     canMoveLater: Boolean,
 ) {
     var menuOpen by remember(enabled) { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
     val stroke = favorite.stroke
-    val keys = WindowsModifier.entries.filter { it in stroke.modifiers }.map { it.key } + stroke.key
-    val label = keys.map { keyDescription(it) }.joinToString(" ")
     Box {
-        Surface(
-            shape = keycapShape,
-            color = colors.surfaceContainerHigh,
-            contentColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
-        ) {
-            Box(
-                Modifier.combinedClickable(
-                    enabled = enabled,
-                    role = Role.Button,
-                    onClick = { onKey(stroke) },
-                    onLongClick = { menuOpen = true },
-                    onLongClickLabel = stringResource(Res.string.sync_key_favorite_edit),
-                ).heightIn(min = 48.dp).padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                val labelSemantics = Modifier.clearAndSetSemantics { contentDescription = label }
-                if (favorite.showSymbols) {
-                    Row(
-                        labelSemantics,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        keys.forEach { key ->
-                            val icon = when (key) {
-                                TAB -> Res.drawable.ic_windows_tab
-                                SHIFT -> Res.drawable.ic_windows_shift
-                                ENTER -> Res.drawable.ic_windows_enter
-                                else -> null
-                            }
-                            if (icon != null) {
-                                Icon(painterResource(icon), contentDescription = null)
-                            } else {
-                                val style = when (key) {
-                                    CONTROL, ALT -> MaterialTheme.typography.labelLarge
-                                    else -> MaterialTheme.typography.titleLarge
-                                }
-                                Text(keySymbol(key), style = style)
-                            }
-                        }
-                    }
-                } else {
-                    Text(label, labelSemantics, style = MaterialTheme.typography.labelLarge)
-                }
-            }
-        }
+        WindowsFavoriteKeycap(
+            favorite = favorite,
+            enabled = enabled,
+            modifier = Modifier.combinedClickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = { onKey(stroke) },
+                onLongClick = { menuOpen = true },
+                onLongClickLabel = stringResource(Res.string.sync_key_favorite_edit),
+            ),
+        )
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
             DropdownMenuItem(
                 text = {
@@ -212,6 +274,13 @@ private fun WindowsFavorite(
                 onClick = {
                     menuOpen = false
                     onChangeDisplay(stroke, !favorite.showSymbols)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.sync_key_favorite_padding)) },
+                onClick = {
+                    menuOpen = false
+                    onEditPadding()
                 },
             )
             DropdownMenuItem(
@@ -228,6 +297,58 @@ private fun WindowsFavorite(
                 text = { Text(stringResource(Res.string.sync_key_favorite_remove)) },
                 onClick = { menuOpen = false; onRemove(stroke) },
             )
+        }
+    }
+}
+
+@Composable
+private fun WindowsFavoriteKeycap(
+    favorite: WindowsKeyFavorite,
+    modifier: Modifier,
+    enabled: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    val stroke = favorite.stroke
+    val keys = WindowsModifier.entries.filter { it in stroke.modifiers }.map { it.key } + stroke.key
+    val label = keys.map { keyDescription(it) }.joinToString(" ")
+    Surface(
+        shape = keycapShape,
+        color = colors.surface,
+        contentColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
+        border = BorderStroke(1.dp, if (enabled) colors.outline else colors.outlineVariant),
+    ) {
+        Box(
+            modifier.heightIn(min = 48.dp).padding(horizontal = favorite.horizontalPaddingDp.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val labelSemantics = Modifier.clearAndSetSemantics { contentDescription = label }
+            if (favorite.showSymbols) {
+                Row(
+                    labelSemantics,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    keys.forEach { key ->
+                        val icon = when (key) {
+                            TAB -> Res.drawable.ic_windows_tab
+                            SHIFT -> Res.drawable.ic_windows_shift
+                            ENTER -> Res.drawable.ic_windows_enter
+                            else -> null
+                        }
+                        if (icon != null) {
+                            Icon(painterResource(icon), contentDescription = null)
+                        } else {
+                            val style = when (key) {
+                                CONTROL, ALT -> MaterialTheme.typography.labelLarge
+                                else -> MaterialTheme.typography.titleLarge
+                            }
+                            Text(keySymbol(key), style = style)
+                        }
+                    }
+                }
+            } else {
+                Text(label, labelSemantics, style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }
@@ -294,6 +415,8 @@ internal fun WindowsKeyboard(
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    val pagerState = rememberPagerState { KeyboardPage.entries.size }
+                    val scope = rememberCoroutineScope()
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         WindowsModifier.entries.forEach { modifier ->
                             WindowsKeyButton(
@@ -311,28 +434,68 @@ internal fun WindowsKeyboard(
                                 ),
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                 shape = keycapShape,
-                                compact = true,
+                                labelStyle = MaterialTheme.typography.labelMedium,
                             )
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        keyboardRows.forEach { keys ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                keys.forEach { key ->
-                                    val keyModifier = Modifier.weight(if (key == SPACE) 3f else 1f).heightIn(min = 44.dp)
-                                    val press = { activate(key, modifiers) }
-                                    if (key == BACKSPACE && modifiers.isEmpty() && !saving) {
-                                        WindowsBackspaceKey(keyModifier, press)
-                                    } else {
-                                        KeyboardKeycap(key, keyModifier, onClick = press)
-                                    }
-                                }
+                    val pressKey: (WindowsKey) -> Unit = { activate(it, modifiers) }
+                    PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
+                        KeyboardPage.entries.forEachIndexed { index, page ->
+                            Tab(
+                                selected = pagerState.currentPage == index,
+                                onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
+                            ) {
+                                Text(
+                                    stringResource(page.label),
+                                    Modifier.heightIn(min = 48.dp).wrapContentHeight(),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        verticalAlignment = Alignment.Top,
+                        // Measure every page so the overlay stays the same height when switching.
+                        beyondViewportPageCount = KeyboardPage.entries.lastIndex,
+                    ) { index ->
+                        val page = KeyboardPage.entries[index]
+                        val typography = MaterialTheme.typography
+                        val labelStyle = if (page.largeLabels) typography.headlineSmall else typography.labelMedium
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            page.rows.forEach { keys ->
+                                WindowsKeyboardRow(
+                                    keys = keys,
+                                    labelStyle = labelStyle,
+                                    repeatBackspace = modifiers.isEmpty() && !saving,
+                                    onKey = pressKey,
+                                )
                             }
                         }
                     }
                 }
-                Spacer(Modifier.size(8.dp))
-                Text(stringResource(Res.string.sync_key_layout_hint), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WindowsKeyboardRow(
+    keys: List<WindowsKey>,
+    labelStyle: TextStyle,
+    repeatBackspace: Boolean,
+    onKey: (WindowsKey) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        keys.forEach { key ->
+            val modifier = Modifier.weight(if (key == SPACE || key == DIGIT0) 2f else 1f).heightIn(min = 44.dp)
+            val press = { onKey(key) }
+            if (key == BACKSPACE && repeatBackspace) {
+                WindowsBackspaceKey(modifier, press)
+            } else {
+                KeyboardKeycap(key, modifier, onClick = press, labelStyle = labelStyle)
             }
         }
     }
@@ -355,6 +518,11 @@ private fun keyDescription(key: WindowsKey): String = when (key) {
     DOWN -> stringResource(Res.string.sync_key_down)
     RIGHT -> stringResource(Res.string.sync_key_right)
     WINDOWS -> stringResource(Res.string.sync_key_windows)
+    NUMPAD_ADD -> stringResource(Res.string.sync_key_numpad_add)
+    NUMPAD_SUBTRACT -> stringResource(Res.string.sync_key_numpad_subtract)
+    NUMPAD_MULTIPLY -> stringResource(Res.string.sync_key_numpad_multiply)
+    NUMPAD_DIVIDE -> stringResource(Res.string.sync_key_numpad_divide)
+    NUMPAD_DECIMAL -> stringResource(Res.string.sync_key_numpad_decimal)
     else -> key.label
 }
 
@@ -377,6 +545,7 @@ private fun KeyboardKeycap(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     interactionSource: MutableInteractionSource? = null,
+    labelStyle: TextStyle = MaterialTheme.typography.labelMedium,
 ) {
     WindowsKeyButton(
         icon = null,
@@ -388,7 +557,7 @@ private fun KeyboardKeycap(
         shape = keycapShape,
         onLongClick = onLongClick,
         interactionSource = interactionSource,
-        compact = true,
+        labelStyle = labelStyle,
     )
 }
 
@@ -469,7 +638,7 @@ internal fun WindowsKeyButton(
     interactionSource: MutableInteractionSource? = null,
     iconModifier: Modifier = Modifier,
     selected: Boolean? = null,
-    compact: Boolean = false,
+    labelStyle: TextStyle = MaterialTheme.typography.titleMedium,
     description: String = label,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -499,7 +668,7 @@ internal fun WindowsKeyButton(
                 Text(
                     label,
                     Modifier.clearAndSetSemantics { contentDescription = description },
-                    style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium,
+                    style = labelStyle,
                     textAlign = TextAlign.Center,
                 )
             } else {
