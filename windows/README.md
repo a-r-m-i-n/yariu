@@ -22,14 +22,14 @@ To start Yariu automatically for your Windows account, open **Settings…** in *
 
 1. Start `Yariu.exe` and approve the Windows administrator prompt for firewall setup. Yariu allows inbound TCP only for its executable, the active receiver port, and devices on the local subnet of a **private** network. It does not open UDP ports. The receiver prefers TCP port `47371`; if unavailable, Windows assigns a free port that Yariu remembers. The pairing window shows the active port. If you skip approval, select **Configure Windows Firewall…** in **Settings…** to try again, or pair over Bluetooth.
 2. If no device is paired, Yariu opens **Allowed devices** at startup. Otherwise, it starts in the Windows notification area; double-click the tray icon to open the window. Select **Pair Device…** in the window or tray menu. If the PC lists multiple network adapters, choose the one on the same network as your device.
-3. On your smartphone, open **Sync transcript** settings and select **Scan pairing QR code**. Scan the code shown on Windows. The code can be used once and expires after three minutes.
-4. Once pairing succeeds, the Windows pairing window closes and Yariu returns to the home screen on your smartphone. Enable **Sync transcript** if needed, put the cursor in the target Windows app, and dictate as usual. Yariu stays running in the notification area until you select **Exit Yariu**.
+3. On your smartphone, open **Remote Input Settings** and select **Scan pairing QR code**. Scan the code shown on Windows. The code can be used once and expires after three minutes.
+4. Once pairing succeeds, the Windows pairing window closes and Yariu returns to the home screen on your smartphone. Turn on **Enable Remote Input** if needed, put the cursor in the target Windows app, and dictate as usual. Yariu stays running in the notification area until you select **Exit Yariu**.
 
 ## Pair and dictate over Bluetooth
 
 1. Turn on Bluetooth on both devices and pair them in their system Bluetooth settings. Start Yariu on Windows with Bluetooth enabled.
-2. Open **Pair Device…** in Windows Yariu and choose **Bluetooth** in the connection list. On your smartphone, open **Sync transcript**, select **Scan pairing QR code**, and scan the code. Allow the nearby devices permission when prompted.
-3. To add another connection, open **Pair Device…** again. In **Sync transcript**, you can choose the active PC and switch between its paired connections. Transcripts, keyboard input, and the trackpad all use the active PC.
+2. Open **Pair Device…** in Windows Yariu and choose **Bluetooth** in the connection list. On your smartphone, open **Remote Input Settings**, select **Scan pairing QR code**, and scan the code. Allow the nearby devices permission when prompted.
+3. To add another connection, open **Pair Device…** again. In **Remote Input Settings**, you can choose the active PC and switch between its paired connections. Transcripts, keyboard input, and the trackpad all use the active PC.
 
 Bluetooth does not require a shared network. The device running speech recognition still needs internet access to reach Google's service.
 

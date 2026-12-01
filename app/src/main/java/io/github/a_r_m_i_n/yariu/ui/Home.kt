@@ -35,7 +35,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Settings as SettingsIcon
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -291,7 +291,7 @@ fun Home(
                 active = stack.last() == p && settings.syncTranscript,
                 onBack = close(p),
             )
-            Page.ADVANCED -> Advanced(settings, keyboard, actions, onLanguages = { open(Page.LANGUAGES) }, onBack = close(p))
+            Page.ADVANCED -> LanguageSettings(settings, keyboard, actions, onLanguages = { open(Page.LANGUAGES) }, onBack = close(p))
             Page.LANGUAGES -> LanguagesScreen(
                 current = settings.languages,
                 onDone = { tags -> set { it.copy(languages = tags, languagesFromKeyboard = false) }; close(p)() },
@@ -369,6 +369,14 @@ private fun AppSettings(
 ) {
     var showHistoryLimit by rememberSaveable { mutableStateOf(false) }
     SubScreen(stringResource(R.string.settings), onBack) {
+        item("languages") {
+            GroupRow(
+                row = linkRow(Icons.Outlined.Language, stringResource(R.string.languages), null) { open(Page.ADVANCED) },
+                index = 0,
+                count = 1,
+                modifier = listItemMotion(),
+            )
+        }
         item("keep screen on") {
             GroupRow(
                 row = switchRow(
@@ -380,7 +388,7 @@ private fun AppSettings(
                 ),
                 index = 0,
                 count = 1,
-                modifier = listItemMotion(),
+                modifier = listItemMotion().padding(top = 8.dp),
             )
         }
         item("transcript history") {
@@ -461,7 +469,6 @@ private fun AppSettings(
         item("gap") { Spacer(Modifier.size(24.dp)) }
         item("pages") {
             Group(listOf(
-                linkRow(Icons.Outlined.Tune, stringResource(R.string.advanced), null) { open(Page.ADVANCED) },
                 linkRow(Icons.Outlined.Info, stringResource(R.string.section_about), stringResource(R.string.version, version)) { open(Page.ABOUT) },
             ))
         }

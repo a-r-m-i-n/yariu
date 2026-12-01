@@ -18,7 +18,7 @@ Yariu never signs in to Google, so it uses no account of yours. Google can block
 
 ### Does it work on Samsung and other non-Pixel phones?
 
-Yariu needs Android 13 or later and uses no Pixel-only part, so the phone's brand shouldn't matter. If it fails on yours, tap **Report a problem** in Yariu. It follows your keyboard's languages, or you pick from 34 common ones in **Advanced**, and Google's server decides how well each works.
+Yariu needs Android 13 or later and uses no Pixel-only part, so the phone's brand shouldn't matter. If it fails on yours, tap **Report a problem** in Yariu. It follows your keyboard's languages, or you pick from 34 common ones in **Languages**, and Google's server decides how well each works.
 
 ### Why did a sentence go missing?
 

@@ -55,7 +55,7 @@ internal sealed class PairingDialog : Form
         var instructions = new Label
         {
             AutoSize = true, MaximumSize = new Size(340, 0),
-            Text = "Choose a connection. On your smartphone, open Sync transcript and scan the QR code.",
+            Text = "Choose a connection. On your smartphone, open Remote Input Settings and scan the QR code.",
         };
         var close = new Button { AutoSize = true, Text = "Close" };
         close.Click += (_, _) => Close();

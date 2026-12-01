@@ -83,7 +83,7 @@
     <string name="status_stopped">Dictation stopped</string>
     <string name="status_stopped_hint">In Accessibility settings, turn Yariu off and on again.</string>
     <string name="section_bubble">Bubble</string>
-    <string name="section_sync_transcript">Sync Transcript</string>
+    <string name="section_sync_transcript">Remote Input</string>
     <string name="section_about">About</string>
     <string name="bubble_when">Show bubble</string>
     <string name="bubble_when_always">Always</string>
@@ -96,8 +96,6 @@
     <string name="when_idle_shrink">Smaller</string>
     <string name="when_idle_dot">Dot</string>
     <string name="percent">%d %%</string>
-    <string name="hide_keyboard">Hide keyboard during dictation</string>
-    <string name="hide_keyboard_hint">The keyboard returns after your text is inserted</string>
     <string name="languages">Languages</string>
     <string name="languages_hint">Choose the languages you speak. Yariu expects the primary one first.</string>
     <string name="privacy">Privacy</string>
@@ -117,8 +115,8 @@
     <string name="keep_screen_on_hint">Prevents the screen from turning off automatically while Yariu is in the foreground.</string>
     <string name="keep_screen_on_enabled">Screen will stay on in Yariu</string>
     <string name="keep_screen_on_disabled">Screen timeout restored</string>
-    <string name="sync_transcript">Sync transcript</string>
-    <string name="sync_settings">Transcript sync settings</string>
+    <string name="sync_transcript">Enable Remote Input</string>
+    <string name="sync_settings">Remote Input Settings</string>
     <string name="sync_pair_hint">Open the pairing window in Yariu on Windows and scan the QR code for your connections.</string>
     <string name="sync_scan">Scan pairing QR code</string>
     <string name="sync_scanner_prompt">Scan the QR code displayed by Yariu on Windows</string>
@@ -128,7 +126,7 @@
     <string name="sync_no_selected_pc">No active PC selected</string>
     <string name="sync_targets">Paired PCs</string>
     <string name="sync_forget">Forget</string>
-    <string name="sync_unpaired">Windows sync: pair or select a PC in sync settings. If it is already selected, pair it again.</string>
+    <string name="sync_unpaired">Windows sync: pair or select a PC in Remote Input Settings. If it is already selected, pair it again.</string>
     <string name="sync_target_changed">The Windows connection changed while dictating. Your transcript was kept on this phone.</string>
     <string name="sync_offline">Windows app unreachable. Check that Yariu is running and both devices are on the same network.</string>
     <string name="sync_transport_network">Local network</string>
@@ -228,7 +226,6 @@
     <string name="preview_active">In use</string>
     <string name="preview_idle">After 2 seconds</string>
     <string name="status_insert_hint">Turn on Yariu in Accessibility settings</string>
-    <string name="advanced">Advanced</string>
     <string name="back">Back</string>
     <string name="languages_keyboard">Use keyboard languages</string>
     <string name="languages_custom">Choose languages</string>
