@@ -89,7 +89,7 @@ fun YariuApp() {
     } else {
         if (!settings.onboarded) LaunchedEffect(Unit) { Prefs.update { it.copy(onboarded = true) } }
         val view = LocalView.current
-        if (settings.keepScreenOn) {
+        if (settings.keepScreenOn || dictation == Dictation.State.Listening) {
             DisposableEffect(view) {
                 view.keepScreenOn = true
                 onDispose { view.keepScreenOn = false }
