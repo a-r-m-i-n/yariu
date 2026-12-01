@@ -2,6 +2,7 @@ package io.github.a_r_m_i_n.yariu.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -56,6 +57,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -92,6 +95,8 @@ import io.github.a_r_m_i_n.yariu.WindowsKeyFavorite
 import io.github.a_r_m_i_n.yariu.WindowsSync.DeliveryError
 import io.github.a_r_m_i_n.yariu.WindowsSync.KeyStroke
 import io.github.a_r_m_i_n.yariu.message
+
+private val pushToTalkGradient = Brush.verticalGradient(listOf(Color(0xFFAE0000), Color(0xFFAF0101)))
 
 @Composable
 internal fun Transcript(
@@ -419,15 +424,18 @@ internal fun PushToTalk(
                     color = when {
                         listening -> colors.error
                         finishing -> colors.surfaceContainerHighest
-                        else -> colors.primary
+                        else -> Color.Transparent
                     },
                     contentColor = when {
                         listening -> colors.onError
                         finishing -> colors.primary
-                        else -> colors.onPrimary
+                        else -> Color.White
                     },
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = if (listening || finishing) Modifier else Modifier.background(pushToTalkGradient),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         if (finishing) {
                             CircularProgressIndicator(Modifier.size(36.dp))
                         } else {
