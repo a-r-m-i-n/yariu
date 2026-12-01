@@ -106,7 +106,7 @@
     <string name="sync_undo_duration">Undo button visibility</string>
     <string name="sync_undo_seconds">%1$d s</string>
     <string name="sync_auto_spacing">Automatic spacing</string>
-    <string name="sync_auto_spacing_hint">Add spaces around text inserted on Windows when Yariu can read the text next to the cursor.</string>
+    <string name="sync_auto_spacing_hint">Add spaces next to existing text.</string>
     <string name="sync_undo_unavailable">Undo expired or the Windows input target changed. No undo was sent.</string>
     <string name="sync_undo_failed">Windows couldn’t complete the undo command. Check the target app before trying again.</string>
     <string name="sync_enter_combinations">Show Enter key combinations</string>

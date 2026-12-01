@@ -10,6 +10,10 @@ internal sealed class TranscriptClipboard : NativeWindow, IDisposable
     private const uint MovableMemory = 0x0002; // GMEM_MOVEABLE
     private const int PasteWindowMs = 1000;
     private const int RestoreRetryMs = 100;
+    private const uint NullMessage = 0x0000; // WM_NULL tests whether the owner responds.
+    private const uint ClipboardOwnerProbeMs = 100;
+    private const uint AbortIfHung = 0x0002;
+    private const uint ErrorOnExit = 0x0020;
     private readonly System.Windows.Forms.Timer restoreTimer = new();
     private readonly uint history = RegisterClipboardFormat("CanIncludeInClipboardHistory");
     private readonly uint cloud = RegisterClipboardFormat("CanUploadToCloudClipboard");
@@ -45,6 +49,13 @@ internal sealed class TranscriptClipboard : NativeWindow, IDisposable
         var snapshot = new Dictionary<uint, nint>();
         try
         {
+            // GetClipboardData can synchronously ask the owner to render its data.
+            // Leave the clipboard untouched if that window is already unresponsive.
+            nint owner = GetClipboardOwner();
+            if (owner != 0 && owner != Handle &&
+                SendMessageTimeout(owner, NullMessage, 0, 0, AbortIfHung | ErrorOnExit, ClipboardOwnerProbeMs, out _) == 0)
+                return false;
+
             foreach (uint format in supportedFormats)
             {
                 if (format == 0 || !IsClipboardFormatAvailable(format)) continue;
@@ -159,6 +170,10 @@ internal sealed class TranscriptClipboard : NativeWindow, IDisposable
 
     [DllImport("user32.dll")]
     private static extern nint GetClipboardOwner();
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    private static extern nint SendMessageTimeout(nint window, uint message, nuint wParam, nint lParam,
+        uint flags, uint timeout, out nuint result);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterClipboardFormat(string name);

@@ -27,6 +27,7 @@ internal static class TextInput
     private static readonly int[] Modifiers = [0x10, 0x11, 0x12, 0x5B, 0x5C]; // Shift, Ctrl, Alt, Win
     private sealed record PendingUndo(UndoOffer Offer, int Count, nint Foreground, nint Focus, long ExpiresAt);
     private static PendingUndo? pendingUndo;
+    private static bool preparingTranscript;
 
     private static readonly Dictionary<string, ushort> ShortcutModifiers = new(StringComparer.Ordinal)
     {
@@ -79,27 +80,29 @@ internal static class TextInput
             },
         };
 
-    public static int Insert(InputMode mode, string value, UndoOffer? undo = null, TranscriptClipboard? clipboard = null,
-        Guid sender = default, bool autoSpacing = false)
+    public static int Insert(InputMode mode, string value, Guid sender = default)
     {
         if (mode == InputMode.Undo) return Undo(Guid.Parse(value), sender);
         // Explicit key presses also target the desktop, task switcher, and menus.
-        if (mode != InputMode.Transcript)
+        (ushort Key, ushort[] Modifiers)? shortcut = mode switch
         {
-            (ushort Key, ushort[] Modifiers)? shortcut = mode switch
-            {
-                InputMode.Enter => (ReturnKey, []),
-                InputMode.ShiftEnter => (ReturnKey, [ShiftKey]),
-                InputMode.CtrlEnter => (ReturnKey, [ControlKey]),
-                InputMode.ShiftCtrlEnter => (ReturnKey, [ControlKey, ShiftKey]),
-                InputMode.Shortcut => ParseShortcut(value),
-                _ => null,
-            };
-            if (shortcut is not { } keys) return 404;
-            Interlocked.Exchange(ref pendingUndo, null);
-            return SendShortcut(keys.Key, keys.Modifiers);
-        }
+            InputMode.Enter => (ReturnKey, []),
+            InputMode.ShiftEnter => (ReturnKey, [ShiftKey]),
+            InputMode.CtrlEnter => (ReturnKey, [ControlKey]),
+            InputMode.ShiftCtrlEnter => (ReturnKey, [ControlKey, ShiftKey]),
+            InputMode.Shortcut => ParseShortcut(value),
+            _ => null,
+        };
+        if (shortcut is not { } keys) return 404;
+        Interlocked.Exchange(ref pendingUndo, null);
+        return SendShortcut(keys.Key, keys.Modifiers);
+    }
 
+    // Called on the UI thread, which owns the clipboard and processes its restore timer.
+    internal static async ValueTask<int> InsertTranscriptAsync(string value, bool autoSpacing, UndoOffer? undo,
+        TranscriptClipboard clipboard, CancellationToken revoked, CancellationToken canceled)
+    {
+        if (preparingTranscript) return 503;
         Interlocked.Exchange(ref pendingUndo, null);
         nint foreground = GetForegroundWindow();
         nint focus = FocusedWindow();
@@ -117,10 +120,14 @@ internal static class TextInput
         bool terminal = windowClass is "CASCADIA_HOSTING_WINDOW_CLASS";
         if (autoSpacing && !terminal && windowClass is not "ConsoleWindowClass")
         {
-            text = TranscriptSpacing.Apply(text, processId);
+            preparingTranscript = true;
+            try { text = await TranscriptSpacing.ApplyAsync(text, processId, canceled); }
+            finally { preparingTranscript = false; }
+            canceled.ThrowIfCancellationRequested();
+            if (revoked.IsCancellationRequested) return 403;
             if (!CanInput(foreground, focus)) return 409;
         }
-        if (clipboard is null || !clipboard.TrySetTranscript(text)) return 503;
+        if (!clipboard.TrySetTranscript(text)) return 503;
 
         if (!CanInput(foreground, focus))
         {

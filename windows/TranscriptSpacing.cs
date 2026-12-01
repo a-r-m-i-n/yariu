@@ -10,7 +10,7 @@ internal static class TranscriptSpacing
 {
     private static int readingCaret;
 
-    internal static string Apply(string text, uint processId)
+    internal static async Task<string> ApplyAsync(string text, uint processId, CancellationToken canceled)
     {
         // Providers may be slow or unresponsive. Keep at most one read outstanding and
         // fall back to the original paste if the provider does not respond promptly.
@@ -25,17 +25,18 @@ internal static class TranscriptSpacing
             }
             finally { Volatile.Write(ref readingCaret, 0); }
         });
-        if (!read.Wait(200) || read.Result is not { } context) return text;
+        (Rune? Before, Rune? After, bool AtEnd)? context;
+        try { context = await read.WaitAsync(TimeSpan.FromMilliseconds(200), canceled).ConfigureAwait(false); }
+        catch (TimeoutException) { return text; }
+        if (context is not { } caret) return text;
 
-        var (before, after) = context;
-        string prefix = before.Length > 0 && Rune.TryGetRuneAt(before, LastRuneIndex(before), out Rune previous) &&
-            NeedsSpace(previous, Rune.GetRuneAt(text, 0)) ? " " : "";
-        string suffix = after.Length > 0 && Rune.TryGetRuneAt(after, 0, out Rune next) &&
-            NeedsSpace(Rune.GetRuneAt(text, LastRuneIndex(text)), next) ? " " : "";
-        return prefix + text + suffix;
+        if (caret.AtEnd) text = text.TrimEnd(' ');
+        bool prefix = caret.Before is Rune previous && NeedsSpace(previous, Rune.GetRuneAt(text, 0));
+        bool suffix = caret.After is Rune next && NeedsSpace(Rune.GetRuneAt(text, LastRuneIndex(text)), next);
+        return (prefix ? " " : "") + text + (suffix ? " " : "");
     }
 
-    private static (string Before, string After)? ReadCaret(uint processId)
+    private static (Rune? Before, Rune? After, bool AtEnd)? ReadCaret(uint processId)
     {
         var field = AutomationElement.FocusedElement;
         if (field is null || field.Current.ProcessId != processId || field.Current.IsPassword ||
@@ -43,26 +44,30 @@ internal static class TranscriptSpacing
             !field.TryGetCurrentPattern(TextPattern.Pattern, out object pattern))
             return null;
 
-        var selections = ((TextPattern)pattern).GetSelection();
+        var fieldText = (TextPattern)pattern;
+        var selections = fieldText.GetSelection();
         if (selections is not [var caret] ||
             caret.CompareEndpoints(TextPatternRangeEndpoint.Start, caret, TextPatternRangeEndpoint.End) != 0)
             return null;
 
-        string? before = ReadNeighbor(caret, TextPatternRangeEndpoint.Start, -1);
-        string? after = ReadNeighbor(caret, TextPatternRangeEndpoint.End, 1);
-        if (before is null || after is null || field != AutomationElement.FocusedElement) return null;
-        return (before, after);
+        Rune? before = ReadNeighbor(caret, before: true);
+        bool atEnd = caret.CompareEndpoints(TextPatternRangeEndpoint.End, fieldText.DocumentRange,
+            TextPatternRangeEndpoint.End) >= 0;
+        Rune? after = atEnd ? null : ReadNeighbor(caret, before: false);
+        return field == AutomationElement.FocusedElement ? (before, after, atEnd) : null;
     }
 
-    private static string? ReadNeighbor(TextPatternRange caret, TextPatternRangeEndpoint endpoint, int direction)
+    private static Rune? ReadNeighbor(TextPatternRange caret, bool before)
     {
         var neighbor = caret.Clone();
-        if (neighbor.MoveEndpointByUnit(endpoint, TextUnit.Character, direction) == 0) return "";
+        var endpoint = before ? TextPatternRangeEndpoint.Start : TextPatternRangeEndpoint.End;
+        if (neighbor.MoveEndpointByUnit(endpoint, TextUnit.Character, before ? -1 : 1) == 0) return null;
         const int maxLength = 32;
         string text = neighbor.GetText(maxLength);
         // Reject ranges from providers that substitute a larger unit for Character.
-        return text.Length is > 0 and < maxLength && StringInfo.GetNextTextElementLength(text) == text.Length
-            ? text : null;
+        if (text.Length is 0 or >= maxLength || StringInfo.GetNextTextElementLength(text) != text.Length) return null;
+        return Rune.TryGetRuneAt(text, before ? LastRuneIndex(text) : 0, out Rune rune) && rune.Value != 0xFFFC
+            ? rune : null; // UI Automation can return a placeholder for an embedded object.
     }
 
     private static int LastRuneIndex(string text) =>

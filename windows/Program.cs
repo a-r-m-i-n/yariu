@@ -123,13 +123,16 @@ internal static class Program
             {
                 string status = port == 0 ? "Asking Windows for a free TCP port…" : $"Opening TCP port {port}…";
                 await window.InvokeAsync(() => window.SetStatus(status), startup);
-                var candidate = Receiver.Create(pairing, identity, port, (mode, text, autoSpacing, undo, sender, canceled) => window.InvokeAsync(() =>
-                {
-                    canceled.ThrowIfCancellationRequested();
-                    if (sender.Revoked.IsCancellationRequested) return (403, (int?)null);
-                    int status = TextInput.Insert(mode, text, undo, clipboard, sender.Id, autoSpacing);
-                    return (status, undo is not null && status == 204 ? TextInput.UndoCount(undo.Id, sender.Id) : null);
-                }, canceled));
+                var candidate = Receiver.Create(pairing, identity, port, (mode, text, autoSpacing, undo, sender, canceled) =>
+                    window.InvokeAsync<(int Status, int? UndoCount)>(async token =>
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (sender.Revoked.IsCancellationRequested) return (403, null);
+                        int status = mode == InputMode.Transcript
+                            ? await TextInput.InsertTranscriptAsync(text, autoSpacing, undo, clipboard, sender.Revoked, token)
+                            : TextInput.Insert(mode, text, sender.Id);
+                        return (status, undo is not null && status == 204 ? TextInput.UndoCount(undo.Id, sender.Id) : null);
+                    }, canceled));
                 try
                 {
                     await candidate.StartAsync(startup);
