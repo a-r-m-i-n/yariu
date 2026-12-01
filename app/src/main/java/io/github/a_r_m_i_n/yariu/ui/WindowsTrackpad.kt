@@ -217,7 +217,8 @@ private suspend fun PointerInputScope.trackpadGestures(
     val swipeDistance = 56.dp.toPx()
     val wheelDistance = 36.dp.toPx()
     // Windows takes touchpad coordinates in hundredths of a millimeter (160 dp per inch).
-    val spanUnits = 2540f / (160f * density)
+    val touchpadUnits = 2540f / (160f * density)
+    val touchSlop = viewConfiguration.touchSlop
     val doubleTapDistance = 100.dp.toPx()
     val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
     val doubleTapWindow = viewConfiguration.doubleTapMinTimeMillis..doubleTapTimeout
@@ -244,6 +245,7 @@ private suspend fun PointerInputScope.trackpadGestures(
         var carry = Offset.Zero
         var spanChange = 0f
         var pinching = false
+        var nativePanning = false
         var swipeSent = false
         var dragging = false
 
@@ -258,7 +260,7 @@ private suspend fun PointerInputScope.trackpadGestures(
                     val last = event.changes.firstOrNull { it.id == first.id }
                     if (pendingFirstClick) connection.send(TrackpadEvent.LEFT_CLICK)
                     if (tap && last != null && !moved && last.uptimeMillis - first.uptimeMillis <= 250L &&
-                        (last.position - first.position).getDistance() < viewConfiguration.touchSlop
+                        (last.position - first.position).getDistance() < touchSlop
                     ) {
                         if (pendingFirstClick) connection.send(TrackpadEvent.LEFT_CLICK) else previousTap = last
                     }
@@ -267,10 +269,17 @@ private suspend fun PointerInputScope.trackpadGestures(
 
                 // After fingers lift, wait for the next gesture instead of changing scroll into movement.
                 if (pinching && fingers.size != 2) break
-                if (fingers.size < fingerCount) ending = true
+                if (fingers.size < fingerCount) {
+                    if (nativePanning) break
+                    ending = true
+                }
                 if (ending) continue
                 if (fingers.size != fingerCount || fingers.any { !it.previousPressed }) {
                     if (dragging || pinching) break
+                    if (nativePanning) {
+                        connection.send(TrackpadEvent.PAN_END)
+                        nativePanning = false
+                    }
                     if (pendingFirstClick) {
                         connection.send(TrackpadEvent.LEFT_CLICK)
                         pendingFirstClick = false
@@ -281,7 +290,6 @@ private suspend fun PointerInputScope.trackpadGestures(
                     moved = false
                     carry = Offset.Zero
                     spanChange = 0f
-                    pinching = false
                     continue
                 }
 
@@ -298,12 +306,12 @@ private suspend fun PointerInputScope.trackpadGestures(
                 val starting = !moved
                 if (!moved) {
                     if (fingerCount == 2) {
-                        val scroll = abs(distance.y)
+                        val pan = distance.getDistance()
                         val pinch = abs(spanChange)
-                        if (maxOf(scroll, pinch) < viewConfiguration.touchSlop) continue
                         // Keep the chosen gesture until the fingers lift, even if their spacing drifts.
-                        pinching = pinch > scroll * 1.25f
-                    } else if (distance.getDistance() < viewConfiguration.touchSlop) continue
+                        pinching = pinch >= touchSlop * 1.5f && pinch > pan * 1.5f
+                        if (!pinching && pan < touchSlop) continue
+                    } else if (distance.getDistance() < touchSlop) continue
                     moved = true
                 }
                 when (fingerCount) {
@@ -329,10 +337,24 @@ private suspend fun PointerInputScope.trackpadGestures(
                                 break
                             }
                             if (starting) {
-                                connection.send(TrackpadEvent.PINCH_START, x = ((span - spanChange) * spanUnits).toInt())
+                                connection.send(TrackpadEvent.PINCH_START, x = ((span - spanChange) * touchpadUnits).toInt())
                             }
                             if (span != previousSpan) {
-                                connection.send(TrackpadEvent.PINCH_UPDATE, x = (span * spanUnits).toInt())
+                                connection.send(TrackpadEvent.PINCH_UPDATE, x = (span * touchpadUnits).toInt())
+                            }
+                            continue
+                        }
+                        if (connection.nativePan) {
+                            if (starting) {
+                                connection.send(TrackpadEvent.PAN_START)
+                                nativePanning = true
+                            }
+                            carry += (if (starting) distance else delta) * touchpadUnits
+                            val x = carry.x.toInt()
+                            val y = carry.y.toInt()
+                            if (x != 0 || y != 0) {
+                                connection.send(TrackpadEvent.PAN_UPDATE, x, y)
+                                carry -= Offset(x.toFloat(), y.toFloat())
                             }
                             continue
                         }
@@ -358,6 +380,7 @@ private suspend fun PointerInputScope.trackpadGestures(
         } finally {
             if (dragging) onDragChange(false)
             if (pinching && connection.pinchError == null) connection.send(TrackpadEvent.PINCH_END)
+            if (nativePanning) connection.send(TrackpadEvent.PAN_END)
         }
     }
 }

@@ -54,7 +54,7 @@ object WindowsSync {
     internal enum class TrackpadEvent(val code: Int) {
         HEARTBEAT(0), MOVE(1), WHEEL(2), LEFT_DOWN(3), LEFT_UP(4), RIGHT_DOWN(5), RIGHT_UP(6),
         LEFT_CLICK(7), RIGHT_CLICK(8), SWIPE_UP(9), SWIPE_DOWN(10), SWIPE_LEFT(11), SWIPE_RIGHT(12),
-        PINCH_START(14), PINCH_UPDATE(15), PINCH_END(16),
+        PINCH_START(14), PINCH_UPDATE(15), PINCH_END(16), PAN_START(17), PAN_UPDATE(18), PAN_END(19),
     }
 
     internal sealed interface TrackpadState {
@@ -64,6 +64,7 @@ object WindowsSync {
         class Connected(
             private val socket: WebSocket,
             val pinchError: Int? = null,
+            val nativePan: Boolean = false,
             private val isCurrent: () -> Boolean,
         ) : TrackpadState {
             fun send(event: TrackpadEvent, x: Int = 0, y: Int = 0) {
@@ -403,7 +404,8 @@ object WindowsSync {
                     "unavailable" -> R.string.trackpad_pinch_unavailable
                     else -> R.string.sync_update_required
                 }
-                trySend(TrackpadState.Connected(webSocket, pinchError, isCurrent))
+                val nativePan = response.header("Yariu-Native-Pan") == "supported"
+                trySend(TrackpadState.Connected(webSocket, pinchError, nativePan, isCurrent))
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {

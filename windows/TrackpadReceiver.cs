@@ -11,7 +11,7 @@ internal sealed class TrackpadReceiver
     {
         Heartbeat, Move, Wheel, LeftDown, LeftUp, RightDown, RightUp,
         LeftClick, RightClick, SwipeUp, SwipeDown, SwipeLeft, SwipeRight, LegacyZoom,
-        PinchStart, PinchUpdate, PinchEnd,
+        PinchStart, PinchUpdate, PinchEnd, PanStart, PanUpdate, PanEnd,
     }
 
     private const int MessageSize = 5;
@@ -26,15 +26,17 @@ internal sealed class TrackpadReceiver
         try
         {
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping, revoked);
-            using var pinch = TouchpadPinch.TryCreate();
-            context.Response.Headers["Yariu-Native-Pinch"] = pinch is null ? "unavailable" : "supported";
+            using var touchpad = TouchpadGestures.TryCreate();
+            var support = touchpad is null ? "unavailable" : "supported";
+            context.Response.Headers["Yariu-Native-Pinch"] = support;
+            context.Response.Headers["Yariu-Native-Pan"] = support;
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
-            await Run(socket, revoked, pinch, lifetime.Token);
+            await Run(socket, revoked, touchpad, lifetime.Token);
         }
         finally { connection.Release(); }
     }
 
-    private static async Task Run(WebSocket socket, CancellationToken revoked, TouchpadPinch? pinch, CancellationToken lifetime)
+    private static async Task Run(WebSocket socket, CancellationToken revoked, TouchpadGestures? touchpad, CancellationToken lifetime)
     {
         bool leftHeld = false, rightHeld = false;
         var message = new byte[MessageSize + 1];
@@ -60,7 +62,7 @@ internal sealed class TrackpadReceiver
                     break;
                 }
                 if (frame.MessageType != WebSocketMessageType.Binary || size != MessageSize ||
-                    message[0] > (byte)Event.PinchEnd)
+                    message[0] > (byte)Event.PanEnd)
                 {
                     close = WebSocketCloseStatus.InvalidPayloadData;
                     break;
@@ -74,9 +76,11 @@ internal sealed class TrackpadReceiver
                     Event.Move => TextInput.SendMouse(Move, x, y),
                     Event.Wheel => TextInput.SendMouse(Wheel, wheel: y),
                     Event.LegacyZoom => TextInput.SendZoom(y), // Compatibility with phones that send wheel steps.
-                    Event.PinchStart => pinch?.Start(x) == true,
-                    Event.PinchUpdate => pinch?.Update(x) == true,
-                    Event.PinchEnd => pinch?.End() == true,
+                    Event.PinchStart => touchpad?.StartPinch(x) == true,
+                    Event.PinchUpdate => touchpad?.UpdatePinch(x) == true,
+                    Event.PanStart => touchpad?.StartPan() == true,
+                    Event.PanUpdate => touchpad?.UpdatePan(x, y) == true,
+                    Event.PinchEnd or Event.PanEnd => touchpad?.End() == true,
                     Event.LeftDown => SetButton(ref leftHeld, true, LeftDown, LeftUp),
                     Event.LeftUp => SetButton(ref leftHeld, false, LeftDown, LeftUp),
                     Event.RightDown => SetButton(ref rightHeld, true, RightDown, RightUp),
@@ -104,7 +108,7 @@ internal sealed class TrackpadReceiver
         {
             if (leftHeld) TextInput.SendMouse(LeftUp);
             if (rightHeld) TextInput.SendMouse(RightUp);
-            pinch?.End();
+            touchpad?.End();
         }
 
         using var closeTimeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);

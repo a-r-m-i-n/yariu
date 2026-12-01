@@ -4,20 +4,23 @@ using System.Runtime.InteropServices;
 namespace Yariu.Windows;
 
 // A gesture-only Windows Precision Touchpad, anchored at the current mouse position.
-internal sealed class TouchpadPinch(nint device) : IDisposable
+internal sealed class TouchpadGestures(nint device) : IDisposable
 {
     private const uint Touchpad = 5; // PT_TOUCHPAD
     private const uint FeedbackNone = 3;
     private const uint PhysicalSize = 1, GestureOnly = 2;
     private const uint InRange = 0x0002, InContact = 0x0004, Confidence = 0x4000;
-    private const int Width = 10000, Height = 6000;
+    // Leave room for a phone-sized pan in any direction from the center.
+    private const int Width = 32000, Height = 32000, EdgeMargin = 200;
+    private const int PanSpan = 4000, MaxPinchSpan = 9800;
     private readonly PointerTypeInfo[] contacts = new PointerTypeInfo[2];
     private readonly Stopwatch clock = new();
     private uint timestamp;
     private int span;
+    private int centerX, centerY;
     private bool active;
 
-    internal static TouchpadPinch? TryCreate()
+    internal static TouchpadGestures? TryCreate()
     {
         var parameters = new DeviceParameters
         {
@@ -31,21 +34,42 @@ internal sealed class TouchpadPinch(nint device) : IDisposable
         try
         {
             nint handle = CreateSyntheticPointerDevice2(in parameters);
-            return handle == 0 ? null : new TouchpadPinch(handle);
+            return handle == 0 ? null : new TouchpadGestures(handle);
         }
         catch (EntryPointNotFoundException) { return null; }
     }
 
-    internal bool Start(int separation)
+    internal bool StartPinch(int separation) => Start(Math.Clamp(separation, EdgeMargin, MaxPinchSpan));
+
+    internal bool StartPan() => Start(PanSpan);
+
+    private bool Start(int separation)
     {
         if (active && !End()) return false;
         clock.Restart();
         timestamp = 0;
-        active = SendContacts(separation);
+        centerX = Width / 2;
+        centerY = Height / 2;
+        span = separation;
+        active = SendContacts();
         return active;
     }
 
-    internal bool Update(int separation) => active && SendContacts(separation);
+    internal bool UpdatePinch(int separation)
+    {
+        if (!active) return false;
+        span = Math.Clamp(separation, EdgeMargin, MaxPinchSpan);
+        return SendContacts();
+    }
+
+    internal bool UpdatePan(int x, int y)
+    {
+        if (!active) return false;
+        // Move both contacts together so Windows sees a pan with no change in span.
+        centerX = Math.Clamp(centerX + x, PanSpan / 2 + EdgeMargin, Width - PanSpan / 2 - EdgeMargin);
+        centerY = Math.Clamp(centerY + y, EdgeMargin, Height - EdgeMargin);
+        return SendContacts();
+    }
 
     internal bool End()
     {
@@ -55,17 +79,13 @@ internal sealed class TouchpadPinch(nint device) : IDisposable
         return true;
     }
 
-    private bool SendContacts(int separation)
-    {
-        span = Math.Clamp(separation, 200, Width - 200);
-        return SendFrame(Confidence | InRange | InContact);
-    }
+    private bool SendContacts() => SendFrame(Confidence | InRange | InContact);
 
     private bool SendFrame(uint flags)
     {
         // Match the native touchpad sample's relative time base; timestamps must advance every frame.
         timestamp = Math.Max(timestamp + 1, (uint)clock.ElapsedMilliseconds + 1);
-        int left = (Width - span) / 2;
+        int left = centerX - span / 2;
         for (uint i = 0; i < contacts.Length; i++)
         {
             contacts[i] = new PointerTypeInfo
@@ -77,7 +97,7 @@ internal sealed class TouchpadPinch(nint device) : IDisposable
                     {
                         Id = i,
                         Flags = flags,
-                        HimetricLocation = new Point { X = i == 0 ? left : left + span, Y = Height / 2 },
+                        HimetricLocation = new Point { X = i == 0 ? left : left + span, Y = centerY },
                         Time = timestamp,
                     },
                 },
